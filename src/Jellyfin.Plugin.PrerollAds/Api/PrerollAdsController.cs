@@ -144,6 +144,26 @@ public class PrerollAdsController : ControllerBase
             .ToList();
     }
 
+    /// <summary>
+    /// The client script injected in jellyfin-web. Anonymous: it is loaded before login and holds no data.
+    /// </summary>
+    /// <returns>The script.</returns>
+    [HttpGet("ClientScript")]
+    [AllowAnonymous]
+    [Produces("text/javascript")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult GetClientScript() => EmbeddedScript("Web.client.js");
+
+    /// <summary>
+    /// The vendored vast-client ES module (MIT), loaded on demand by the client script.
+    /// </summary>
+    /// <returns>The script.</returns>
+    [HttpGet("VastClient")]
+    [AllowAnonymous]
+    [Produces("text/javascript")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult GetVastClientScript() => EmbeddedScript("Web.vendor.vast-client.min.js");
+
     internal static bool TryGetUserId(ClaimsPrincipal principal, out Guid userId)
     {
         var value = principal.Claims.FirstOrDefault(c => c.Type == UserIdClaim)?.Value;
@@ -151,6 +171,15 @@ public class PrerollAdsController : ControllerBase
     }
 
     private bool TryGetUserId(out Guid userId) => TryGetUserId(User, out userId);
+
+    private FileStreamResult EmbeddedScript(string resource)
+    {
+        var assembly = typeof(PrerollAdsController).Assembly;
+        var stream = assembly.GetManifestResourceStream(typeof(Plugin).Namespace + "." + resource)
+            ?? throw new InvalidOperationException("Missing embedded resource " + resource);
+        Response.Headers.CacheControl = "public, max-age=3600";
+        return File(stream, "text/javascript; charset=utf-8");
+    }
 
     private string ServerBaseUrl() => $"{Request.Scheme}://{Request.Host}{Request.PathBase}";
 }

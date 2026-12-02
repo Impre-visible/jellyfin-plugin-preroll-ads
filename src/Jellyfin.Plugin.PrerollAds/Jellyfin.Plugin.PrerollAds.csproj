@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Configuration\configPage.html" />
+    <EmbeddedResource Include="Web\client.js" />
+    <EmbeddedResource Include="Web\vendor\vast-client.min.js" />
   </ItemGroup>
 
   <ItemGroup>
