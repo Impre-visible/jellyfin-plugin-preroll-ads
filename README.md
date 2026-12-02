@@ -4,7 +4,7 @@ Plays a video pre-roll ad before movies and episodes in Jellyfin, from **any VAS
 another ad server, or a static VAST file you host for a direct sponsor. **Every user can turn ads off**:
 nobody is forced.
 
-- Jellyfin **12.x** (built against 12.4, .NET 10). Requires the [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) plugin.
+- Jellyfin **12.0 and later 12.x** (built against 12.0, .NET 10; tested on 12.0 and 12.4). Requires the [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) plugin.
 - License: GPL-3.0.
 
 > [!WARNING]
