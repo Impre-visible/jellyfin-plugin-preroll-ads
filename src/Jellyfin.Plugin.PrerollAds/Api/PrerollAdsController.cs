@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Mime;
 using System.Security.Claims;
+using Jellyfin.Plugin.PrerollAds.Injection;
 using Jellyfin.Plugin.PrerollAds.Preferences;
 using Jellyfin.Plugin.PrerollAds.Services;
 using MediaBrowser.Common.Api;
@@ -27,12 +28,14 @@ public class PrerollAdsController : ControllerBase
     private readonly AdService _adService;
     private readonly IUserPreferenceStore _preferences;
     private readonly IUserManager _userManager;
+    private readonly InjectionState _injection;
 
-    public PrerollAdsController(AdService adService, IUserPreferenceStore preferences, IUserManager userManager)
+    public PrerollAdsController(AdService adService, IUserPreferenceStore preferences, IUserManager userManager, InjectionState injection)
     {
         _adService = adService;
         _preferences = preferences;
         _userManager = userManager;
+        _injection = injection;
     }
 
     /// <summary>
@@ -163,6 +166,16 @@ public class PrerollAdsController : ControllerBase
     [Produces("text/javascript")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult GetVastClientScript() => EmbeddedScript("Web.vendor.vast-client.min.js");
+
+    /// <summary>
+    /// Plugin health for the admin page. Admin only.
+    /// </summary>
+    /// <returns>The status.</returns>
+    [HttpGet("Status")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<StatusResponse> GetStatus() =>
+        new StatusResponse(_injection.FileTransformationRegistered, _injection.Error, typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "unknown");
 
     internal static bool TryGetUserId(ClaimsPrincipal principal, out Guid userId)
     {

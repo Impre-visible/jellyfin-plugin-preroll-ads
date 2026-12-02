@@ -37,6 +37,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().PluginConfigurationsPath, DataFolderName, "stats.json"),
             sp.GetRequiredService<ILogger<JsonStatsStore>>()));
         serviceCollection.AddSingleton<AdService>();
+        serviceCollection.AddSingleton<InjectionState>();
         serviceCollection.AddHostedService<FileTransformationRegistrar>();
         serviceCollection.AddScoped<IEventConsumer<UserDeletedEventArgs>, UserDeletedConsumer>();
     }

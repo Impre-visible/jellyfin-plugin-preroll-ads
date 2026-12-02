@@ -18,7 +18,7 @@ public class PrerollAdsControllerSecurityTests
     private PrerollAdsController ControllerFor(Guid? userId)
     {
         var claims = userId is null ? [] : new[] { new Claim(PrerollAdsController.UserIdClaim, userId.Value.ToString()) };
-        var controller = new PrerollAdsController(_s.CreateAdService(), _s.Preferences, Mock.Of<IUserManager>())
+        var controller = new PrerollAdsController(_s.CreateAdService(), _s.Preferences, Mock.Of<IUserManager>(), new Jellyfin.Plugin.PrerollAds.Injection.InjectionState())
         {
             ControllerContext = new ControllerContext
             {
@@ -98,6 +98,7 @@ public class PrerollAdsControllerSecurityTests
     [Theory]
     [InlineData(nameof(PrerollAdsController.GetAllPreferences))]
     [InlineData(nameof(PrerollAdsController.GetStats))]
+    [InlineData(nameof(PrerollAdsController.GetStatus))]
     public void AdminEndpoints_RequireElevation(string methodName)
     {
         var attr = typeof(PrerollAdsController).GetMethod(methodName)!.GetCustomAttribute<AuthorizeAttribute>();

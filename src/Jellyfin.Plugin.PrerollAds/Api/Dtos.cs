@@ -77,3 +77,11 @@ public sealed class AdEventRequest
 /// <param name="Date">The day (UTC), yyyy-MM-dd.</param>
 /// <param name="Stats">The counters.</param>
 public sealed record StatsDay(string Date, DailyStats Stats);
+
+/// <summary>
+/// Plugin health, for the admin page.
+/// </summary>
+/// <param name="FileTransformationRegistered">Whether the client script is injected via File Transformation.</param>
+/// <param name="Error">Why injection failed, if it did.</param>
+/// <param name="Version">Plugin version.</param>
+public sealed record StatusResponse(bool FileTransformationRegistered, string? Error, string Version);

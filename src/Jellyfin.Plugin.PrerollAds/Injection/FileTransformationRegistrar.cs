@@ -15,10 +15,12 @@ public sealed class FileTransformationRegistrar : IHostedService
     internal static readonly Guid ConfigTransformId = Guid.Parse("8d3f0a41-5b8e-4c55-9f0e-2a1c7d6b9e02");
 
     private readonly ILogger<FileTransformationRegistrar> _logger;
+    private readonly InjectionState _state;
 
-    public FileTransformationRegistrar(ILogger<FileTransformationRegistrar> logger)
+    public FileTransformationRegistrar(ILogger<FileTransformationRegistrar> logger, InjectionState state)
     {
         _logger = logger;
+        _state = state;
     }
 
     /// <inheritdoc />
@@ -32,6 +34,7 @@ public sealed class FileTransformationRegistrar : IHostedService
         catch (Exception ex)
 #pragma warning restore CA1031
         {
+            _state.Error = "Registration with File Transformation failed: " + ex.Message;
             _logger.LogError(ex, "Pre-roll Ads: registering with File Transformation failed. Ads will not be shown in jellyfin-web. See the README for manual injection");
         }
 
@@ -50,6 +53,7 @@ public sealed class FileTransformationRegistrar : IHostedService
         var registerMethod = pluginInterface?.GetMethod("RegisterTransformation");
         if (registerMethod is null)
         {
+            _state.Error = "File Transformation plugin not found";
             _logger.LogWarning(
                 "Pre-roll Ads: the File Transformation plugin is not installed, so the ad script cannot be injected into jellyfin-web "
                 + "and NO ADS WILL BE SHOWN. Install File Transformation from https://www.iamparadox.dev/jellyfin/plugins/manifest.json "
@@ -82,6 +86,8 @@ public sealed class FileTransformationRegistrar : IHostedService
             registerMethod.Invoke(null, [parse.Invoke(null, [json])]);
         }
 
+        _state.FileTransformationRegistered = true;
+        _state.Error = null;
         _logger.LogInformation("Pre-roll Ads: client script registered with File Transformation");
     }
 }
