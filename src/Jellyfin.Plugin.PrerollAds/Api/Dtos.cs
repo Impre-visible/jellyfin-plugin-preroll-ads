@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Jellyfin.Plugin.PrerollAds.Configuration;
 using Jellyfin.Plugin.PrerollAds.Decision;
+using Jellyfin.Plugin.PrerollAds.Stats;
 
 namespace Jellyfin.Plugin.PrerollAds.Api;
 
@@ -56,3 +57,23 @@ public sealed class PreferenceRequest
 /// <param name="AdsEnabled">The choice.</param>
 /// <param name="UpdatedAt">When it was made.</param>
 public sealed record AdminPreferenceEntry(Guid UserId, string? UserName, bool AdsEnabled, DateTimeOffset UpdatedAt);
+
+/// <summary>
+/// An ad event reported by the client.
+/// </summary>
+public sealed class AdEventRequest
+{
+    /// <summary>Gets or sets the event type.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<AdEventType>))]
+    public AdEventType Type { get; set; }
+
+    /// <summary>Gets or sets the tag id, if the event relates to a tag.</summary>
+    public string? TagId { get; set; }
+}
+
+/// <summary>
+/// One day of stats, for the admin page.
+/// </summary>
+/// <param name="Date">The day (UTC), yyyy-MM-dd.</param>
+/// <param name="Stats">The counters.</param>
+public sealed record StatsDay(string Date, DailyStats Stats);

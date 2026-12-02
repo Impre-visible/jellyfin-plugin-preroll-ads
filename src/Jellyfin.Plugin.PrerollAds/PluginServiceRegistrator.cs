@@ -2,6 +2,7 @@ using Jellyfin.Data.Events.Users;
 using Jellyfin.Plugin.PrerollAds.Decision;
 using Jellyfin.Plugin.PrerollAds.Preferences;
 using Jellyfin.Plugin.PrerollAds.Services;
+using Jellyfin.Plugin.PrerollAds.Stats;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Events;
@@ -31,6 +32,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().PluginConfigurationsPath, DataFolderName, "preferences.json"),
             sp.GetRequiredService<ILogger<JsonUserPreferenceStore>>(),
             sp.GetRequiredService<TimeProvider>()));
+        serviceCollection.AddSingleton<IStatsStore>(sp => new JsonStatsStore(
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().PluginConfigurationsPath, DataFolderName, "stats.json"),
+            sp.GetRequiredService<ILogger<JsonStatsStore>>()));
         serviceCollection.AddSingleton<AdService>();
         serviceCollection.AddScoped<IEventConsumer<UserDeletedEventArgs>, UserDeletedConsumer>();
     }

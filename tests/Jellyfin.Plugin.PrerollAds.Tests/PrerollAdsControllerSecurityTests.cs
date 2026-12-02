@@ -97,6 +97,7 @@ public class PrerollAdsControllerSecurityTests
 
     [Theory]
     [InlineData(nameof(PrerollAdsController.GetAllPreferences))]
+    [InlineData(nameof(PrerollAdsController.GetStats))]
     public void AdminEndpoints_RequireElevation(string methodName)
     {
         var attr = typeof(PrerollAdsController).GetMethod(methodName)!.GetCustomAttribute<AuthorizeAttribute>();

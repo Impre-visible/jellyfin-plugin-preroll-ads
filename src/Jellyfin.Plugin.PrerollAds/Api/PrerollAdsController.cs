@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Mime;
 using System.Security.Claims;
 using Jellyfin.Plugin.PrerollAds.Preferences;
@@ -102,6 +103,44 @@ public class PrerollAdsController : ControllerBase
         return _preferences.GetAll()
             .Select(kv => new AdminPreferenceEntry(kv.Key, _userManager.GetUserById(kv.Key)?.Username, kv.Value.AdsEnabled, kv.Value.UpdatedAt))
             .OrderBy(e => e.UserName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Reports an ad event (impression, complete, skip, error, timeout, opt-out).
+    /// </summary>
+    /// <param name="request">The event.</param>
+    /// <returns>No content; 429 when rate-limited.</returns>
+    [HttpPost("Events")]
+    [Consumes(MediaTypeNames.Application.Json)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public ActionResult PostEvent([FromBody] AdEventRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!TryGetUserId(out var userId))
+        {
+            return Unauthorized();
+        }
+
+        return _adService.RecordEvent(userId, request.Type, request.TagId)
+            ? NoContent()
+            : StatusCode(StatusCodes.Status429TooManyRequests);
+    }
+
+    /// <summary>
+    /// Gets daily stats. Admin only. Contains no personal data.
+    /// </summary>
+    /// <param name="days">Number of days (1-366, default 30).</param>
+    /// <returns>The days, oldest first.</returns>
+    [HttpGet("Stats")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<StatsDay>> GetStats([FromQuery] int days = 30)
+    {
+        return _adService.GetStats(days)
+            .Select(kv => new StatsDay(kv.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), kv.Value))
             .ToList();
     }
 

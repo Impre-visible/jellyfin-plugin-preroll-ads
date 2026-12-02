@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Jellyfin.Plugin.PrerollAds.Api;
 using Jellyfin.Plugin.PrerollAds.Decision;
 using Jellyfin.Plugin.PrerollAds.Preferences;
+using Jellyfin.Plugin.PrerollAds.Stats;
 
 namespace Jellyfin.Plugin.PrerollAds.Services;
 
@@ -14,19 +16,26 @@ public sealed class AdService
     private readonly IUserPreferenceStore _preferences;
     private readonly IAdFrequencyTracker _frequency;
     private readonly IMediaInfoResolver _media;
+    private readonly IStatsStore _stats;
     private readonly TimeProvider _time;
+    private readonly ConcurrentDictionary<Guid, EventBudget> _eventBudgets = new();
+
+    /// <summary>Max events accepted per user per hour, so one client cannot inflate the stats.</summary>
+    internal const int MaxEventsPerUserPerHour = 120;
 
     public AdService(
         IPluginConfigurationProvider config,
         IUserPreferenceStore preferences,
         IAdFrequencyTracker frequency,
         IMediaInfoResolver media,
+        IStatsStore stats,
         TimeProvider time)
     {
         _config = config;
         _preferences = preferences;
         _frequency = frequency;
         _media = media;
+        _stats = stats;
         _time = time;
     }
 
@@ -94,6 +103,71 @@ public sealed class AdService
     public PreferenceResponse SetPreference(Guid userId, bool adsEnabled)
     {
         _preferences.Set(userId, adsEnabled);
+        RefreshOptedOutCount();
         return GetPreference(userId);
+    }
+
+    /// <summary>
+    /// Records an ad event reported by the client.
+    /// </summary>
+    /// <param name="userId">The authenticated user (used for frequency and rate limiting only, never stored in stats).</param>
+    /// <param name="type">The event.</param>
+    /// <param name="tagId">The tag, if any.</param>
+    /// <returns>False when the event was dropped by the rate limit.</returns>
+    public bool RecordEvent(Guid userId, AdEventType type, string? tagId)
+    {
+        var now = _time.GetUtcNow();
+        var budget = _eventBudgets.GetOrAdd(userId, _ => new EventBudget());
+        if (!budget.TryConsume(now))
+        {
+            return false;
+        }
+
+        if (type == AdEventType.Impression)
+        {
+            _frequency.RecordAdShown(userId, now);
+        }
+
+        // Only known tag ids are kept, so clients cannot add arbitrary keys to the stats file.
+        var knownTag = tagId is not null && _config.Configuration.AdTags.Any(t => t.Id == tagId) ? tagId : null;
+        _stats.Record(DateOnly.FromDateTime(now.UtcDateTime), type, knownTag);
+        return true;
+    }
+
+    /// <summary>
+    /// Gets the stats of the last days.
+    /// </summary>
+    /// <param name="days">How many days.</param>
+    /// <returns>The days, oldest first.</returns>
+    public IReadOnlyList<KeyValuePair<DateOnly, DailyStats>> GetStats(int days)
+    {
+        RefreshOptedOutCount();
+        return _stats.GetRange(DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime), days);
+    }
+
+    private void RefreshOptedOutCount() =>
+        _stats.SetOptedOutUsers(
+            DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime),
+            _preferences.GetAll().Count(kv => !kv.Value.AdsEnabled));
+
+    private sealed class EventBudget
+    {
+        private readonly Lock _lock = new();
+        private DateTimeOffset _windowStart;
+        private int _count;
+
+        public bool TryConsume(DateTimeOffset now)
+        {
+            lock (_lock)
+            {
+                if (now - _windowStart >= TimeSpan.FromHours(1))
+                {
+                    _windowStart = now;
+                    _count = 0;
+                }
+
+                return ++_count <= MaxEventsPerUserPerHour;
+            }
+        }
     }
 }

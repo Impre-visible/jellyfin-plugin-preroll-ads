@@ -2,6 +2,8 @@ using Jellyfin.Plugin.PrerollAds.Configuration;
 using Jellyfin.Plugin.PrerollAds.Decision;
 using Jellyfin.Plugin.PrerollAds.Preferences;
 using Jellyfin.Plugin.PrerollAds.Services;
+using Jellyfin.Plugin.PrerollAds.Stats;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Jellyfin.Plugin.PrerollAds.Tests;
 
@@ -46,5 +48,22 @@ internal sealed class TestServices
 
     public FakeMediaResolver Media { get; } = new();
 
-    public AdService CreateAdService() => new(Config, Preferences, Frequency, Media, TimeProvider.System);
+    public InMemoryStatsStore Stats { get; } = new();
+
+    public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 2, 20, 0, 0, TimeSpan.Zero));
+
+    public AdService CreateAdService() => new(Config, Preferences, Frequency, Media, Stats, Time);
+}
+
+internal sealed class InMemoryStatsStore : IStatsStore
+{
+    public List<(DateOnly Day, AdEventType Type, string? TagId)> Events { get; } = [];
+
+    public int? OptedOutUsers { get; private set; }
+
+    public void Record(DateOnly day, AdEventType type, string? tagId) => Events.Add((day, type, tagId));
+
+    public void SetOptedOutUsers(DateOnly day, int count) => OptedOutUsers = count;
+
+    public IReadOnlyList<KeyValuePair<DateOnly, DailyStats>> GetRange(DateOnly today, int days) => [];
 }
