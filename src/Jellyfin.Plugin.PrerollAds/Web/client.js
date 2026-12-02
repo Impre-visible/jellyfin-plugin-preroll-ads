@@ -36,6 +36,7 @@
             learnMore: 'Learn more',
             unmute: 'Unmute',
             resume: 'Resume',
+            support: 'This ad helps keep this server free. Thank you for your support!',
             optedOutToast: 'Ads turned off. You can turn them back on in your settings.',
             sectionTitle: 'Ads',
             toggleLabel: 'Show ads before movies and episodes',
@@ -51,6 +52,7 @@
             learnMore: 'En savoir plus',
             unmute: 'Activer le son',
             resume: 'Reprendre',
+            support: 'Cette publicité aide à garder ce serveur gratuit. Merci pour votre soutien !',
             optedOutToast: 'Publicités désactivées. Vous pouvez les réactiver dans vos paramètres.',
             sectionTitle: 'Publicités',
             toggleLabel: 'Afficher des publicités avant les films et les épisodes',
@@ -60,8 +62,16 @@
         }
     };
 
+    // jellyfin-web's globalize, set by the plugin constructor: follows the user's Jellyfin display language.
+    var globalizeRef = null;
+
     function lang() {
-        return (document.documentElement.lang || navigator.language || 'en').toLowerCase();
+        var locale = null;
+        try {
+            locale = globalizeRef && globalizeRef.getCurrentLocale && globalizeRef.getCurrentLocale();
+        } catch (e) { /* ignore */ }
+
+        return String(locale || document.documentElement.lang || navigator.language || 'en').toLowerCase();
     }
 
     function t(key, arg) {
@@ -161,6 +171,9 @@
         '.prerollads-ui button,.prerollads-ui a{pointer-events:auto;}',
         '.prerollads-badge{position:absolute;top:1em;left:1em;padding:.3em .6em;border-radius:.3em;background:rgba(0,0,0,.6);font-size:.9em;}',
         '.prerollads-learn{position:absolute;top:1em;right:1em;}',
+        '.prerollads-support{position:absolute;top:1em;left:50%;transform:translateX(-50%);max-width:min(36em,calc(100% - 18em));padding:.45em .9em;border-radius:.3em;background:rgba(0,0,0,.65);font-size:.9em;text-align:center;}',
+        '@media (max-width:640px){.prerollads-support{top:auto;bottom:4.2em;max-width:calc(100% - 2em);}}',
+        '.prerollads-ima-mode .prerollads-support{top:auto;bottom:7.5em;}',
         '.prerollads-btn{font:inherit;color:#fff;background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.5);border-radius:.3em;padding:.5em .9em;cursor:pointer;}',
         '.prerollads-btn:hover,.prerollads-btn:focus{background:rgba(255,255,255,.2);outline:2px solid #fff;outline-offset:1px;}',
         '.prerollads-optout{position:absolute;left:1em;bottom:1.2em;font-size:.85em;opacity:.85;}',
@@ -220,9 +233,11 @@
         var skip = el('button', 'prerollads-btn prerollads-skip prerollads-hidden');
         var unmute = el('button', 'prerollads-btn prerollads-unmute prerollads-hidden', t('unmute'));
         var resume = el('button', 'prerollads-btn prerollads-resume prerollads-hidden', '\u25B6 ' + t('resume'));
+        var support = el('div', 'prerollads-support prerollads-hidden');
+        support.setAttribute('role', 'note');
         [learn, optOut, skip, unmute, resume].forEach(function (b) { b.type = 'button'; });
 
-        ui.append(spinner, badge, learn, optOut, skip, unmute, resume);
+        ui.append(spinner, support, badge, learn, optOut, skip, unmute, resume);
         root.append(video, ima, ui);
         shadow.appendChild(root);
 
@@ -240,6 +255,7 @@
             skip: skip,
             unmute: unmute,
             resume: resume,
+            support: support,
             show: function (node, visible) { node.classList.toggle('prerollads-hidden', !visible); },
             destroy: function () {
                 try {
@@ -631,6 +647,12 @@
 
     function runAdSession(deps, apiClient, decision, startedAt) {
         var ui = createOverlay();
+        if (typeof decision.SupportMessage === 'string') {
+            // Admin text as-is (textContent: never interpreted as HTML), or the default in the user's language.
+            ui.support.textContent = decision.SupportMessage || t('support');
+            ui.show(ui.support, true);
+        }
+
         var deadline = startedAt + Math.max(1, decision.TimeoutSeconds || 8) * 1000;
         var finished = false;
         var abortCurrent = null;
@@ -919,6 +941,7 @@
             // Run after built-in interceptors (e.g. play access validation) so we never show an ad for a denied playback.
             this.order = 100;
             this.deps = deps || {};
+            globalizeRef = this.deps.globalize || null;
 
             try {
                 wrapPlay(this.deps.playbackManager);

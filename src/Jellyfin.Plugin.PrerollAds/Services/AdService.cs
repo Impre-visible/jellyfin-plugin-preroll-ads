@@ -75,7 +75,8 @@ public sealed class AdService
                 t.Engine,
                 VastUrlBuilder.Build(t.Url, descriptionUrl, config.NonPersonalizedAds, RandomNumberGenerator.GetInt32(int.MaxValue))))
             .ToList();
-        return new DecisionResponse(true, reason, timeout, tags);
+        var supportMessage = config.ShowSupportMessage ? (config.SupportMessage ?? string.Empty).Trim() : null;
+        return new DecisionResponse(true, reason, timeout, tags, supportMessage);
     }
 
     /// <summary>

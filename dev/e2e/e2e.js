@@ -99,7 +99,8 @@ async function bootstrap() {
     proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost' } : undefined,
     args: ['--autoplay-policy=no-user-gesture-required'],
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const LOCALE = process.env.LOCALE || 'en-US';
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: LOCALE });
   // IMA loads its bridge iframe with the page's scheme (http here); fetch it over https for
   // environments whose egress only allows https.
   await page.route('http://imasdk.googleapis.com/**', async route => {
@@ -131,6 +132,14 @@ async function bootstrap() {
   const adStarted = await page.waitForSelector(ENGINE === 'Ima' ? '.prerollads-overlay .prerollads-spinner.prerollads-hidden' : '.prerollads-badge:not(.prerollads-hidden)', { state: 'attached', timeout: 15000 }).then(() => true, () => false);
   check('ad starts playing', adStarted);
   if (adStarted) await page.screenshot({ path: 'e2e-ad.png' });
+  const banner = await page.evaluate(() => {
+    const root = document.querySelector('prerollads-overlay').shadowRoot;
+    const el = root.querySelector('.prerollads-support');
+    return { visible: !el.classList.contains('prerollads-hidden'), text: el.textContent, optOut: root.querySelector('.prerollads-optout').textContent };
+  });
+  const fr = LOCALE.startsWith('fr');
+  check('support banner shown in the user\'s language', banner.visible && banner.text.startsWith(fr ? 'Cette publicité aide' : 'This ad helps')
+    && banner.optOut === (fr ? 'Ne plus afficher de publicités' : "Don't show ads anymore"), banner);
   const movieVideoDuringAd = await page.evaluate(() => [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused && v.currentTime > 0));
   check('movie not playing during the ad', !movieVideoDuringAd);
 

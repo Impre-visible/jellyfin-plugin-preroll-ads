@@ -67,6 +67,17 @@ public class PluginConfiguration : BasePluginConfiguration
     public DefaultAdPolicy DefaultPolicy { get; set; } = DefaultAdPolicy.OptIn;
 
     /// <summary>
+    /// Gets or sets a value indicating whether a banner explaining why ads are shown is displayed on the ad.
+    /// </summary>
+    public bool ShowSupportMessage { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the banner text. Empty: a default text in the user's language
+    /// ("This ad helps keep this server free...").
+    /// </summary>
+    public string SupportMessage { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the value of the description_url macro. When empty, the server's
     /// public URL as seen by the client is used.
     /// </summary>

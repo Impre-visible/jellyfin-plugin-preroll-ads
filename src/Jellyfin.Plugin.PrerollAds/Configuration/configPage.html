@@ -47,6 +47,20 @@
                             </select>
                             <div class="fieldDescription">Every user can always change their own choice in their settings or with the button on the ad.</div>
                         </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="paShowSupport" type="checkbox" is="emby-checkbox" />
+                                <span>Show a banner on the ad explaining that it supports the server</span>
+                            </label>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="paSupportMessage">Banner text</label>
+                            <input id="paSupportMessage" type="text" is="emby-input" maxlength="200" />
+                            <div class="fieldDescription">
+                                Empty: a default text in each user's language (English: "This ad helps keep this server free. Thank you for your support!",
+                                French: "Cette publicité aide à garder ce serveur gratuit. Merci pour votre soutien !"). A custom text is shown as written to everyone.
+                            </div>
+                        </div>
                     </div>
 
                     <div class="verticalSection">
@@ -308,6 +322,8 @@
                         $('#paTimeout').value = config.AdLoadTimeoutSeconds;
                         $('#paNpa').checked = config.NonPersonalizedAds;
                         $('#paDescriptionUrl').value = config.DescriptionUrl || '';
+                        $('#paShowSupport').checked = config.ShowSupportMessage !== false;
+                        $('#paSupportMessage').value = config.SupportMessage || '';
                         tags = (config.AdTags || []).map(function (t) { return Object.assign({}, t); });
                         renderTags();
                         renderExempt(r[1], (config.ExemptUserIds || []).map(function (id) { return id.replace(/-/g, ''); }));
@@ -344,6 +360,8 @@
                         config.AdLoadTimeoutSeconds = Math.min(60, Math.max(1, parseInt($('#paTimeout').value, 10) || 8));
                         config.NonPersonalizedAds = $('#paNpa').checked;
                         config.DescriptionUrl = $('#paDescriptionUrl').value.trim();
+                        config.ShowSupportMessage = $('#paShowSupport').checked;
+                        config.SupportMessage = $('#paSupportMessage').value.trim().slice(0, 200);
                         config.AdTags = tags.map(function (t) {
                             return { Id: t.Id || newId(), Name: (t.Name || '').trim() || 'Tag', Url: (t.Url || '').trim(), Engine: t.Engine || 'Vast', Enabled: t.Enabled !== false };
                         });
