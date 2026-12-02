@@ -112,6 +112,7 @@ Stats contain no user ids.
 
 Other limits:
 - Ad blockers may block ad requests or the IMA SDK: the media then starts normally (counted as error/timeout).
+  With the built-in engine a blocked tag fails within a second; with IMA it can take up to the load timeout.
 - Cast / remote-controlled sessions are not covered (the interceptor only runs for local playback).
 - Once-per-session and "every X minutes" state is kept in memory and resets when the server restarts.
 - The settings section is added to jellyfin-web's settings page by DOM injection; a future jellyfin-web

@@ -6,6 +6,7 @@
 const { chromium } = require('playwright');
 const BASE = process.env.JELLYFIN_URL || 'http://localhost:8096';
 const PLUGIN = '37cf3d99-c8ea-4c61-8cf1-b0f3b68725fd';
+const ENGINE = process.env.ENGINE || 'Vast'; // or 'Ima'
 const VAST_URL = process.env.VAST_URL || 'https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dlinear&ciu_szs=300x250%2C728x90&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&impl=s&correlator=';
 const ADMIN = { Name: 'admin', Password: 'admin-dev-password' };
 const VIEWER = { Name: 'viewer', Password: 'viewer-dev-password' };
@@ -73,7 +74,7 @@ async function bootstrap() {
   const cfg = (await api(`/Plugins/${PLUGIN}/Configuration`, { token: admin.token })).json;
   Object.assign(cfg, {
     Enabled: true, DefaultPolicy: 'OptIn', FrequencyMode: 'EveryPlayback', AdLoadTimeoutSeconds: 10,
-    AdTags: [{ Id: 'sample', Name: 'Google sample', Url: VAST_URL, Engine: 'Vast', Enabled: true }],
+    AdTags: [{ Id: 'sample', Name: 'Google sample', Url: VAST_URL, Engine: ENGINE, Enabled: true }],
   });
   check('admin saves plugin config', (await api(`/Plugins/${PLUGIN}/Configuration`, { method: 'POST', token: admin.token, body: cfg })).status === 204);
   check('status reports injection', (await api('/PrerollAds/Status', { token: admin.token })).json.FileTransformationRegistered === true);
@@ -96,6 +97,12 @@ async function bootstrap() {
     args: ['--autoplay-policy=no-user-gesture-required'],
   });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  // IMA loads its bridge iframe with the page's scheme (http here); fetch it over https for
+  // environments whose egress only allows https.
+  await page.route('http://imasdk.googleapis.com/**', async route => {
+    const res = await route.fetch({ url: route.request().url().replace('http:', 'https:') });
+    await route.fulfill({ response: res });
+  });
   page.on('console', m => { if (m.text().includes('PrerollAds') || process.env.VERBOSE) console.log('  console:', m.text().slice(0, 200)); });
 
   await page.goto(BASE + '/web/index.html#/login');
@@ -118,7 +125,7 @@ async function bootstrap() {
 
   const overlay = await page.waitForSelector('.prerollads-overlay', { timeout: 10000 }).then(() => true, () => false);
   check('ad overlay shown before the movie', overlay);
-  const adStarted = await page.waitForSelector('.prerollads-badge:not(.prerollads-hidden)', { timeout: 15000 }).then(() => true, () => false);
+  const adStarted = await page.waitForSelector(ENGINE === 'Ima' ? '.prerollads-overlay .prerollads-spinner.prerollads-hidden' : '.prerollads-badge:not(.prerollads-hidden)', { state: 'attached', timeout: 15000 }).then(() => true, () => false);
   check('ad starts playing', adStarted);
   if (adStarted) await page.screenshot({ path: 'e2e-ad.png' });
   const movieVideoDuringAd = await page.evaluate(() => [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused && v.currentTime > 0));
@@ -161,6 +168,16 @@ async function bootstrap() {
     await page.waitForTimeout(800);
     check('toggle turns ads back on server-side', (await api('/PrerollAds/Preference', { token: viewer.token })).json.AdsEnabled === true);
   }
+
+  // Ad blocker: ad hosts unreachable -> the movie still starts (ads were turned back on above).
+  await page.route(/doubleclick\.net|googlesyndication\.com|imasdk\.googleapis\.com/, route => route.abort('blockedbyclient'));
+  await page.goto(BASE + `/web/index.html#/details?id=${movie.Id}&serverId=${movie.ServerId}`);
+  await page.waitForTimeout(1500);
+  const tb = Date.now();
+  await page.locator('.btnPlay:visible, .btnResume:visible').first().click();
+  const blockedPlay = await page.waitForFunction(() => !document.querySelector('.prerollads-overlay') && [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused && v.currentTime > 0.2), null, { timeout: 20000 }).then(() => true, () => false);
+  check('ad blocked: movie still starts', blockedPlay, { ms: Date.now() - tb });
+  console.log('  ad-blocked start delay:', Date.now() - tb, 'ms');
 
   const stats = (await api('/PrerollAds/Stats?days=1', { token: admin.token })).json[0].Stats;
   check('stats counted impressions/completes/opt-outs', stats.Impressions >= 1 && stats.Completes >= 1 && stats.OverlayOptOuts >= 1, stats);

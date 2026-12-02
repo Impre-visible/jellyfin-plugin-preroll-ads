@@ -15,12 +15,12 @@ After changing code: `./setup.sh && docker compose restart`.
 `e2e/e2e.js` runs the startup wizard, creates an `admin` and a `viewer` user and a Movies library,
 configures the plugin with Google's IMA sample VAST tag, then drives the real jellyfin-web in Chromium:
 ad shown before the movie, movie starts after the ad, opt-out button, no overlay once opted out,
-Ads section in the user settings, stats, and API access rules.
+Ads section in the user settings, ad blocker (media still starts), stats, and API access rules.
 
 ```bash
 cd dev/e2e
 npm install && npx playwright install chromium
-node e2e.js                       # or VAST_URL=https://... node e2e.js
+node e2e.js                       # or ENGINE=Ima node e2e.js, VAST_URL=https://... node e2e.js
 ```
 
 ## Manual testing with Google IMA sample tags
