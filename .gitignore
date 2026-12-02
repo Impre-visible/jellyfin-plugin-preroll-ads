@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+.idea/
+artifacts/
+node_modules/
+dev/config/
+dev/cache/
+dev/media/*
+!dev/media/.gitkeep
+*.zip

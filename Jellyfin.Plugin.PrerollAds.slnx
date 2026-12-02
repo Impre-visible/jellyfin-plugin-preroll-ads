@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jellyfin.Plugin.PrerollAds/Jellyfin.Plugin.PrerollAds.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jellyfin.Plugin.PrerollAds.Tests/Jellyfin.Plugin.PrerollAds.Tests.csproj" />
+  </Folder>
+</Solution>
