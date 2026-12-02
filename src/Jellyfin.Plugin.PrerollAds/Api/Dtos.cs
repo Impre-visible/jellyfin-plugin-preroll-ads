@@ -69,6 +69,9 @@ public sealed class AdEventRequest
 
     /// <summary>Gets or sets the tag id, if the event relates to a tag.</summary>
     public string? TagId { get; set; }
+
+    /// <summary>Gets or sets why a tag failed (error events): an <see cref="AdErrorReason"/> name.</summary>
+    public string? Reason { get; set; }
 }
 
 /// <summary>

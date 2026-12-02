@@ -113,8 +113,9 @@ public sealed class AdService
     /// <param name="userId">The authenticated user (used for frequency and rate limiting only, never stored in stats).</param>
     /// <param name="type">The event.</param>
     /// <param name="tagId">The tag, if any.</param>
+    /// <param name="reason">Why it failed (error events), as sent by the client; unknown values count as Other.</param>
     /// <returns>False when the event was dropped by the rate limit.</returns>
-    public bool RecordEvent(Guid userId, AdEventType type, string? tagId)
+    public bool RecordEvent(Guid userId, AdEventType type, string? tagId, string? reason = null)
     {
         var now = _time.GetUtcNow();
         var budget = _eventBudgets.GetOrAdd(userId, _ => new EventBudget());
@@ -130,7 +131,15 @@ public sealed class AdService
 
         // Only known tag ids are kept, so clients cannot add arbitrary keys to the stats file.
         var knownTag = tagId is not null && _config.Configuration.AdTags.Any(t => t.Id == tagId) ? tagId : null;
-        _stats.Record(DateOnly.FromDateTime(now.UtcDateTime), type, knownTag);
+        AdErrorReason? errorReason = null;
+        if (type == AdEventType.Error)
+        {
+            errorReason = Enum.TryParse<AdErrorReason>(reason, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+                ? parsed
+                : AdErrorReason.Other;
+        }
+
+        _stats.Record(DateOnly.FromDateTime(now.UtcDateTime), type, knownTag, errorReason);
         return true;
     }
 

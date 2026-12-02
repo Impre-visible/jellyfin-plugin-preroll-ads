@@ -57,11 +57,11 @@ internal sealed class TestServices
 
 internal sealed class InMemoryStatsStore : IStatsStore
 {
-    public List<(DateOnly Day, AdEventType Type, string? TagId)> Events { get; } = [];
+    public List<(DateOnly Day, AdEventType Type, string? TagId, AdErrorReason? Reason)> Events { get; } = [];
 
     public int? OptedOutUsers { get; private set; }
 
-    public void Record(DateOnly day, AdEventType type, string? tagId) => Events.Add((day, type, tagId));
+    public void Record(DateOnly day, AdEventType type, string? tagId, AdErrorReason? reason = null) => Events.Add((day, type, tagId, reason));
 
     public void SetOptedOutUsers(DateOnly day, int count) => OptedOutUsers = count;
 

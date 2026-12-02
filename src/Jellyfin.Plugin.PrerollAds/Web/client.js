@@ -74,6 +74,12 @@
         } catch (e) { /* ignore */ }
     }
 
+    function warn() {
+        try {
+            console.warn.apply(console, [LOG].concat(Array.prototype.slice.call(arguments)));
+        } catch (e) { /* ignore */ }
+    }
+
     function formatTime(seconds) {
         seconds = Math.max(0, Math.ceil(seconds || 0));
         return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
@@ -108,10 +114,10 @@
         });
     }
 
-    function reportEvent(apiClient, type, tagId) {
+    function reportEvent(apiClient, type, tagId, reason) {
         // Fire and forget: stats must never delay or break playback.
         try {
-            postJson(apiClient, 'PrerollAds/Events', { Type: type, TagId: tagId || null }).catch(function () { /* ignore */ });
+            postJson(apiClient, 'PrerollAds/Events', { Type: type, TagId: tagId || null, Reason: reason || null }).catch(function () { /* ignore */ });
         } catch (e) { /* ignore */ }
     }
 
@@ -303,10 +309,17 @@
         var video = ui.video;
         var on = function (target, type, fn) { target.addEventListener(type, fn, { signal: self.listeners.signal }); };
 
-        return loadVastLib().then(function (lib) {
+        return loadVastLib().catch(function (e) {
+            self.reason = 'ScriptLoad';
+            throw e;
+        }).then(function (lib) {
             var client = new lib.VASTClient();
             var remaining = Math.max(1000, ctx.deadline - Date.now());
-            return client.get(self.tag.Url, { timeout: remaining, wrapperLimit: 5, resolveAll: true }).then(function (response) {
+            return client.get(self.tag.Url, { timeout: remaining, wrapperLimit: 5, resolveAll: true }).catch(function (e) {
+                // Network error, blocked request (ad blocker, DNS filter), CORS, timeout or invalid XML.
+                self.reason = 'VastFetch';
+                throw e;
+            }).then(function (response) {
                 var pick = pickLinearAd(response, video);
                 if (!pick) {
                     try {
@@ -368,6 +381,8 @@
                     });
                     on(video, 'error', function () {
                         tracker.error({ ERRORCODE: self.started ? 405 : 401 });
+                        self.reason = 'Media';
+                        warn('ad media error', video.error && video.error.code, pick.mediaFile.fileURL);
                         resolve('error');
                     });
                     on(video, 'click', function () {
@@ -390,6 +405,7 @@
                     // A stalled ad must not hold the media hostage.
                     self.watchdog = setInterval(function () {
                         if (self.started && !video.paused && Date.now() - lastProgressAt > STALL_TIMEOUT_MS) {
+                            self.reason = 'Stall';
                             resolve('error');
                         }
                     }, 1000);
@@ -400,8 +416,13 @@
                             // Autoplay with sound blocked: play muted and offer to unmute.
                             video.muted = true;
                             ui.show(ui.unmute, true);
-                            video.play().catch(function () { resolve('error'); });
+                            video.play().catch(function () {
+                                self.reason = 'Autoplay';
+                                resolve('error');
+                            });
                         } else {
+                            self.reason = 'Media';
+                            warn('ad play() failed', err && err.name, err && err.message);
                             resolve('error');
                         }
                     });
@@ -475,7 +496,10 @@
         var ctx = self.ctx;
         var ui = ctx.ui;
 
-        return loadIma(Math.max(500, ctx.deadline - Date.now())).then(function (ima) {
+        return loadIma(Math.max(500, ctx.deadline - Date.now())).catch(function (e) {
+            self.reason = 'SdkLoad';
+            throw e;
+        }).then(function (ima) {
             ui.root.classList.add('prerollads-ima-mode');
             ui.show(ui.imaContainer, true);
             try {
@@ -498,9 +522,16 @@
                         code = ev.getError().getErrorCode();
                     } catch (e) { /* ignore */ }
 
-                    log('IMA error', code);
+                    warn('IMA error', code);
                     // 1009: empty VAST response; 303: no ads after wrappers.
-                    resolve(!self.started && (code === 1009 || code === 303) ? 'nofill' : 'error');
+                    if (!self.started && (code === 1009 || code === 303)) {
+                        resolve('nofill');
+                        return;
+                    }
+
+                    self.reason = [400, 401, 402, 403, 405, 1007].indexOf(code) >= 0 ? 'Media'
+                        : [100, 101, 102, 301, 302, 1010, 1012].indexOf(code) >= 0 ? 'VastFetch' : 'Other';
+                    resolve('error');
                 };
 
                 self.adsLoader.addEventListener(ima.AdErrorEvent.Type.AD_ERROR, onError, false);
@@ -540,6 +571,7 @@
                         mgr.init(w(), h(), ima.ViewMode.FULLSCREEN);
                         mgr.start();
                     } catch (e) {
+                        self.reason = 'Other';
                         resolve('error');
                     }
                 }, false);
@@ -626,7 +658,13 @@
                     clearTimeout(startTimer);
                     ui.show(ui.spinner, false);
                     reportEvent(apiClient, 'Impression', tag.Id);
-                    hardCapTimer = setTimeout(function () { abort('error'); }, MAX_AD_PLAYTIME_MS);
+                    hardCapTimer = setTimeout(function () {
+                        if (engine) {
+                            engine.reason = 'Stall';
+                        }
+
+                        abort('error');
+                    }, MAX_AD_PLAYTIME_MS);
                 }
             };
             engine = tag.Engine === 'Ima' ? new ImaEngine(ctx, tag) : new VastEngine(ctx, tag);
@@ -636,19 +674,22 @@
             try {
                 run = engine.start();
             } catch (e) {
-                run = Promise.resolve('error');
+                engine.reason = 'Other';
+            run = Promise.resolve('error');
             }
 
-            return Promise.race([run.catch(function (e) { log('tag failed', tag.Name, e); return 'error'; }), aborted])
+            var current = engine;
+            return Promise.race([run.catch(function (e) { warn('tag failed', tag.Name, e); return 'error'; }), aborted])
                 .then(function (outcome) {
                     try {
-                        engine.destroy(outcome);
+                        current.destroy(outcome);
                     } catch (e) { /* ignore */ }
 
+                    var reason = outcome === 'nofill' ? 'NoFill' : (outcome === 'error' ? (current.reason || 'Other') : null);
                     engine = null;
                     abortCurrent = null;
                     clearTimeout(hardCapTimer);
-                    return outcome;
+                    return { outcome: outcome, reason: reason };
                 });
         }
 
@@ -670,10 +711,16 @@
                     return { done: true, outcome: 'timeout', tag: tag };
                 }
 
-                return runTag(tag).then(function (outcome) {
-                    log('tag', tag.Name, '->', outcome);
+                return runTag(tag).then(function (result) {
+                    var outcome = result.outcome;
+                    if (result.reason) {
+                        warn('tag', tag.Name, '->', outcome, '(' + result.reason + ')');
+                    } else {
+                        log('tag', tag.Name, '->', outcome);
+                    }
+
                     if (outcome === 'error' || outcome === 'nofill') {
-                        reportEvent(apiClient, 'Error', tag.Id);
+                        reportEvent(apiClient, 'Error', tag.Id, result.reason);
                         // Once an ad was shown, do not chain another one.
                         return { done: adStarted, outcome: outcome, tag: tag };
                     }

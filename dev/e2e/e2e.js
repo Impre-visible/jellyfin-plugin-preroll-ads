@@ -183,6 +183,9 @@ async function bootstrap() {
   console.log('  ad-blocked start delay:', Date.now() - tb, 'ms');
 
   const stats = (await api('/PrerollAds/Stats?days=1', { token: admin.token })).json[0].Stats;
+  if (ENGINE === 'Vast') {
+    check('blocked ad recorded with reason VastFetch', (stats.ErrorReasons || {}).VastFetch >= 1, stats.ErrorReasons);
+  }
   check('stats counted impressions/completes/opt-outs', stats.Impressions >= 1 && stats.Completes >= 1 && stats.OverlayOptOuts >= 1, stats);
 
   await browser.close();

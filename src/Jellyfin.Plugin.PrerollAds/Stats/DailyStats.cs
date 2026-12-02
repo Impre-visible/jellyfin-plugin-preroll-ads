@@ -40,6 +40,11 @@ public class DailyStats : AdCounters
     /// <summary>Gets or sets the number of users who turned ads off, as last known that day.</summary>
     public int? OptedOutUsers { get; set; }
 
+    /// <summary>Gets or sets error counts by <see cref="AdErrorReason"/> name.</summary>
+#pragma warning disable CA2227 // Serialized DTO.
+    public Dictionary<string, int> ErrorReasons { get; set; } = [];
+#pragma warning restore CA2227
+
     /// <summary>Gets or sets per-tag counters, keyed by tag id.</summary>
 #pragma warning disable CA2227 // Serialized DTO.
     public Dictionary<string, AdCounters> ByTag { get; set; } = [];

@@ -127,7 +127,7 @@ public class PrerollAdsController : ControllerBase
             return Unauthorized();
         }
 
-        return _adService.RecordEvent(userId, request.Type, request.TagId)
+        return _adService.RecordEvent(userId, request.Type, request.TagId, request.Reason)
             ? NoContent()
             : StatusCode(StatusCodes.Status429TooManyRequests);
     }
