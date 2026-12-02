@@ -11,3 +11,5 @@ dev/media/*
 *.zip
 ad.webm
 dev/client-harness/*.png
+dev/plugins/
+dev/e2e/*.png

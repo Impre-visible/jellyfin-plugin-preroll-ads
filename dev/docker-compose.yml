@@ -1,0 +1,16 @@
+# Development stack: Jellyfin 12.4 + File Transformation + this plugin (built locally).
+# Run ./setup.sh first, then: docker compose up -d   ->   http://localhost:8096
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:12.4
+    container_name: prerollads-jellyfin
+    ports:
+      - "8096:8096"
+    environment:
+      - JELLYFIN_PublishedServerUrl=http://localhost:8096
+    volumes:
+      - ./config:/config
+      - ./cache:/cache
+      - ./plugins:/config/plugins
+      - ./media:/media:ro
+    restart: unless-stopped

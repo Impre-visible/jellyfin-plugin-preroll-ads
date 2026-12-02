@@ -749,13 +749,14 @@
 
         var container = el('div', 'checkboxContainer checkboxContainer-withDescription');
         container.style.paddingLeft = '0.25em';
+        // Parsed from markup so jellyfin-web's custom-elements polyfill upgrades it to emby-checkbox.
         var label = document.createElement('label');
-        var input = document.createElement('input', { is: 'emby-checkbox' });
-        input.type = 'checkbox';
-        input.setAttribute('is', 'emby-checkbox');
+        label.className = 'emby-checkbox-label';
+        label.innerHTML = '<input type="checkbox" is="emby-checkbox" />';
+        var input = label.querySelector('input');
         input.checked = !!pref.AdsEnabled && !pref.IsExempt;
         input.disabled = !!pref.IsExempt;
-        label.append(input, el('span', null, t('toggleLabel')));
+        label.append(el('span', null, t('toggleLabel')));
         var help = el('div', 'fieldDescription checkboxFieldDescription', pref.IsExempt ? t('exempt') : t('toggleHelp'));
         container.append(label, help);
         section.append(title, container);
