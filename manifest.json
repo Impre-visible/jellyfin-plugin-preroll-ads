@@ -1,0 +1,12 @@
+[
+  {
+    "guid": "37cf3d99-c8ea-4c61-8cf1-b0f3b68725fd",
+    "name": "Pre-roll Ads",
+    "description": "Plays a VAST pre-roll ad (any ad server or a static VAST file, Google IMA optional) before movies and episodes in jellyfin-web based clients. Every user can turn ads off. Requires the File Transformation plugin.",
+    "overview": "Opt-out-able VAST pre-roll ads for jellyfin-web",
+    "owner": "Impre-visible",
+    "category": "General",
+    "imageUrl": "",
+    "versions": []
+  }
+]

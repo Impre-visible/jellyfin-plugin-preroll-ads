@@ -1,0 +1,70 @@
+name: Release
+
+# Push a tag like v0.2.0 to build, publish a GitHub release with the plugin zip,
+# and add the version to manifest.json on the default branch.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+env:
+  TARGET_ABI: '12.0.0.0'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Version
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag}.0" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: dotnet test -c Release
+
+      - name: Build
+        run: >
+          dotnet publish src/Jellyfin.Plugin.PrerollAds -c Release -o out
+          -p:Version=${{ steps.v.outputs.version }}
+          -p:AssemblyVersion=${{ steps.v.outputs.version }}
+          -p:FileVersion=${{ steps.v.outputs.version }}
+
+      - name: Package
+        id: pkg
+        run: |
+          zip="pre-roll-ads_${{ steps.v.outputs.version }}.zip"
+          (cd out && zip -j "../$zip" Jellyfin.Plugin.PrerollAds.dll)
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ steps.v.outputs.tag }}" "${{ steps.pkg.outputs.zip }}"
+          --title "${{ steps.v.outputs.tag }}" --generate-notes --verify-tag
+
+      - name: Update manifest.json
+        run: |
+          python3 .github/scripts/update_manifest.py manifest.json \
+            "${{ steps.v.outputs.version }}" "$TARGET_ABI" \
+            "https://github.com/${{ github.repository }}/releases/download/${{ steps.v.outputs.tag }}/${{ steps.pkg.outputs.zip }}" \
+            "${{ steps.pkg.outputs.zip }}" \
+            "See https://github.com/${{ github.repository }}/releases/tag/${{ steps.v.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          git commit -m "manifest: ${{ steps.v.outputs.version }}"
+          git push origin HEAD:${{ github.event.repository.default_branch }}
