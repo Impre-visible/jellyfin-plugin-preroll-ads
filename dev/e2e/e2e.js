@@ -99,7 +99,8 @@ async function bootstrap() {
     proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost' } : undefined,
     args: ['--autoplay-policy=no-user-gesture-required'],
   });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const LOCALE = process.env.LOCALE || 'en-US';
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: LOCALE });
   // IMA loads its bridge iframe with the page's scheme (http here); fetch it over https for
   // environments whose egress only allows https.
   await page.route('http://imasdk.googleapis.com/**', async route => {
@@ -131,6 +132,14 @@ async function bootstrap() {
   const adStarted = await page.waitForSelector(ENGINE === 'Ima' ? '.prerollads-overlay .prerollads-spinner.prerollads-hidden' : '.prerollads-badge:not(.prerollads-hidden)', { state: 'attached', timeout: 15000 }).then(() => true, () => false);
   check('ad starts playing', adStarted);
   if (adStarted) await page.screenshot({ path: 'e2e-ad.png' });
+  const banner = await page.evaluate(() => {
+    const root = document.querySelector('prerollads-overlay').shadowRoot;
+    const el = root.querySelector('.prerollads-support');
+    return { visible: !el.classList.contains('prerollads-hidden'), text: el.textContent, optOut: root.querySelector('.prerollads-optout').textContent };
+  });
+  const fr = LOCALE.startsWith('fr');
+  check('support banner shown in the user\'s language', banner.visible && banner.text.startsWith(fr ? 'Cette publicité aide' : 'This ad helps')
+    && banner.optOut === (fr ? 'Ne plus afficher de publicités' : "Don't show ads anymore"), banner);
   const movieVideoDuringAd = await page.evaluate(() => [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused && v.currentTime > 0));
   check('movie not playing during the ad', !movieVideoDuringAd);
 
@@ -139,6 +148,20 @@ async function bootstrap() {
   const moviePlaying = await page.waitForFunction(() => [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused && v.currentTime > 0.5), null, { timeout: 30000 }).then(() => true, () => false);
   check('movie plays after the ad', moviePlaying);
   if (moviePlaying) await page.screenshot({ path: 'e2e-movie.png' });
+
+  // Leave the page during the ad: overlay gone, playback cancelled (nothing left playing or paused).
+  await page.goto(BASE + `/web/index.html#/details?id=${movie.Id}&serverId=${movie.ServerId}`);
+  await page.waitForTimeout(1500);
+  await page.locator('.btnPlay:visible, .btnResume:visible').first().click();
+  await page.waitForSelector('.prerollads-overlay', { timeout: 10000 });
+  await page.waitForTimeout(2500);
+  await page.goto(BASE + '/web/index.html#/home');
+  await page.waitForTimeout(3000);
+  const leftState = await page.evaluate(() => ({
+    overlay: !!document.querySelector('prerollads-overlay'),
+    playing: [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused),
+  }));
+  check('leaving during the ad: overlay removed, nothing playing', !leftState.overlay && !leftState.playing, leftState);
 
   // Stop playback, play again and use the opt-out button.
   await page.goto(BASE + `/web/index.html#/details?id=${movie.Id}&serverId=${movie.ServerId}`);
@@ -183,6 +206,9 @@ async function bootstrap() {
   console.log('  ad-blocked start delay:', Date.now() - tb, 'ms');
 
   const stats = (await api('/PrerollAds/Stats?days=1', { token: admin.token })).json[0].Stats;
+  if (ENGINE === 'Vast') {
+    check('blocked ad recorded with reason VastFetch', (stats.ErrorReasons || {}).VastFetch >= 1, stats.ErrorReasons);
+  }
   check('stats counted impressions/completes/opt-outs', stats.Impressions >= 1 && stats.Completes >= 1 && stats.OverlayOptOuts >= 1, stats);
 
   await browser.close();

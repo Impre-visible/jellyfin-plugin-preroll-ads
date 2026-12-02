@@ -129,6 +129,42 @@ public sealed class StatsTests : IDisposable
         Assert.Equal(2, _s.Stats.OptedOutUsers);
     }
 
+    [Theory]
+    [InlineData("VastFetch", AdErrorReason.VastFetch)]
+    [InlineData("nofill", AdErrorReason.NoFill)]
+    [InlineData(null, AdErrorReason.Other)]
+    [InlineData("<script>", AdErrorReason.Other)]
+    [InlineData("42", AdErrorReason.Other)]
+    public void RecordEvent_ErrorReason_IsFromAFixedList(string? sent, AdErrorReason expected)
+    {
+        _s.CreateAdService().RecordEvent(Guid.NewGuid(), AdEventType.Error, null, sent);
+
+        Assert.Equal(expected, Assert.Single(_s.Stats.Events).Reason);
+    }
+
+    [Fact]
+    public void RecordEvent_NonError_HasNoReason()
+    {
+        _s.CreateAdService().RecordEvent(Guid.NewGuid(), AdEventType.Complete, null, "VastFetch");
+
+        Assert.Null(Assert.Single(_s.Stats.Events).Reason);
+    }
+
+    [Fact]
+    public void Store_CountsErrorReasons()
+    {
+        var store = Store();
+        store.Record(Today, AdEventType.Error, null, AdErrorReason.VastFetch);
+        store.Record(Today, AdEventType.Error, null, AdErrorReason.VastFetch);
+        store.Record(Today, AdEventType.Error, null, AdErrorReason.NoFill);
+
+        var today = Store().GetRange(Today, 1)[0].Value;
+
+        Assert.Equal(3, today.Errors);
+        Assert.Equal(2, today.ErrorReasons["VastFetch"]);
+        Assert.Equal(1, today.ErrorReasons["NoFill"]);
+    }
+
     [Fact]
     public void DailyStats_SerializesWithoutSurprises()
     {

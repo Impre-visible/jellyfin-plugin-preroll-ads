@@ -35,6 +35,8 @@
             skipIn: 'Skip in {0}',
             learnMore: 'Learn more',
             unmute: 'Unmute',
+            resume: 'Resume',
+            support: 'This ad helps keep this server free. Thank you for your support!',
             optedOutToast: 'Ads turned off. You can turn them back on in your settings.',
             sectionTitle: 'Ads',
             toggleLabel: 'Show ads before movies and episodes',
@@ -49,6 +51,8 @@
             skipIn: 'Passer dans {0}',
             learnMore: 'En savoir plus',
             unmute: 'Activer le son',
+            resume: 'Reprendre',
+            support: 'Cette publicité aide à garder ce serveur gratuit. Merci pour votre soutien !',
             optedOutToast: 'Publicités désactivées. Vous pouvez les réactiver dans vos paramètres.',
             sectionTitle: 'Publicités',
             toggleLabel: 'Afficher des publicités avant les films et les épisodes',
@@ -58,8 +62,16 @@
         }
     };
 
+    // jellyfin-web's globalize, set by the plugin constructor: follows the user's Jellyfin display language.
+    var globalizeRef = null;
+
     function lang() {
-        return (document.documentElement.lang || navigator.language || 'en').toLowerCase();
+        var locale = null;
+        try {
+            locale = globalizeRef && globalizeRef.getCurrentLocale && globalizeRef.getCurrentLocale();
+        } catch (e) { /* ignore */ }
+
+        return String(locale || document.documentElement.lang || navigator.language || 'en').toLowerCase();
     }
 
     function t(key, arg) {
@@ -71,6 +83,12 @@
     function log() {
         try {
             console.debug.apply(console, [LOG].concat(Array.prototype.slice.call(arguments)));
+        } catch (e) { /* ignore */ }
+    }
+
+    function warn() {
+        try {
+            console.warn.apply(console, [LOG].concat(Array.prototype.slice.call(arguments)));
         } catch (e) { /* ignore */ }
     }
 
@@ -108,10 +126,10 @@
         });
     }
 
-    function reportEvent(apiClient, type, tagId) {
+    function reportEvent(apiClient, type, tagId, reason) {
         // Fire and forget: stats must never delay or break playback.
         try {
-            postJson(apiClient, 'PrerollAds/Events', { Type: type, TagId: tagId || null }).catch(function () { /* ignore */ });
+            postJson(apiClient, 'PrerollAds/Events', { Type: type, TagId: tagId || null, Reason: reason || null }).catch(function () { /* ignore */ });
         } catch (e) { /* ignore */ }
     }
 
@@ -144,36 +162,30 @@
     // ---------------------------------------------------------------- styles & overlay
 
     var CSS = [
-        '.prerollads-overlay{position:fixed;inset:0;z-index:' + OVERLAY_Z + ';background:#000;color:#fff;font-family:inherit;}',
-        '.prerollads-video,.prerollads-ima{position:absolute;inset:0;width:100%;height:100%;}',
-        '.prerollads-video{object-fit:contain;background:#000;}',
+        ':host{all:initial;}',
+        '.prerollads-overlay{position:absolute;inset:0;background:#000;color:#fff;font:16px/1.3 "Noto Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;}',
+        '.prerollads-video,.prerollads-ima{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;max-width:none;max-height:none;transform:none;}',
+        '.prerollads-video{object-fit:contain;object-position:center;background:#000;}',
         '.prerollads-ima{z-index:1;}',
         '.prerollads-ui{position:absolute;inset:0;z-index:2;pointer-events:none;}',
         '.prerollads-ui button,.prerollads-ui a{pointer-events:auto;}',
         '.prerollads-badge{position:absolute;top:1em;left:1em;padding:.3em .6em;border-radius:.3em;background:rgba(0,0,0,.6);font-size:.9em;}',
         '.prerollads-learn{position:absolute;top:1em;right:1em;}',
+        '.prerollads-support{position:absolute;top:1em;left:50%;transform:translateX(-50%);max-width:min(36em,calc(100% - 18em));padding:.45em .9em;border-radius:.3em;background:rgba(0,0,0,.65);font-size:.9em;text-align:center;}',
+        '@media (max-width:640px){.prerollads-support{top:auto;bottom:4.2em;max-width:calc(100% - 2em);}}',
+        '.prerollads-ima-mode .prerollads-support{top:auto;bottom:7.5em;}',
         '.prerollads-btn{font:inherit;color:#fff;background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.5);border-radius:.3em;padding:.5em .9em;cursor:pointer;}',
         '.prerollads-btn:hover,.prerollads-btn:focus{background:rgba(255,255,255,.2);outline:2px solid #fff;outline-offset:1px;}',
         '.prerollads-optout{position:absolute;left:1em;bottom:1.2em;font-size:.85em;opacity:.85;}',
         '.prerollads-skip{position:absolute;right:1em;bottom:1.2em;}',
         '.prerollads-unmute{position:absolute;left:50%;bottom:1.2em;transform:translateX(-50%);}',
+        '.prerollads-resume{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:1.3em;padding:.7em 1.4em;background:rgba(0,0,0,.75);}',
         '.prerollads-spinner{position:absolute;top:50%;left:50%;width:3em;height:3em;margin:-1.5em;border:.3em solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:prerollads-spin 1s linear infinite;}',
         '@keyframes prerollads-spin{to{transform:rotate(360deg);}}',
         '.prerollads-hidden{display:none !important;}',
         '.prerollads-ima-mode .prerollads-badge,.prerollads-ima-mode .prerollads-skip,.prerollads-ima-mode .prerollads-learn{display:none !important;}',
         '.prerollads-ima-mode .prerollads-optout{bottom:4.5em;}'
     ].join('\n');
-
-    function ensureStyles() {
-        if (document.getElementById('prerollads-style')) {
-            return;
-        }
-
-        var style = document.createElement('style');
-        style.id = 'prerollads-style';
-        style.textContent = CSS;
-        document.head.appendChild(style);
-    }
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -188,8 +200,21 @@
         return node;
     }
 
+    // The overlay lives in a shadow root: page CSS (themes, other plugins) cannot restyle it, and other
+    // scripts' document.querySelector('video') cannot find, pause or resize the ad video.
+    var HOST_STYLE = 'position:fixed !important;inset:0 !important;top:0 !important;left:0 !important;'
+        + 'width:100vw !important;height:100vh !important;margin:0 !important;padding:0 !important;border:0 !important;'
+        + 'transform:none !important;display:block !important;visibility:visible !important;opacity:1 !important;'
+        + 'z-index:' + OVERLAY_Z + ' !important;';
+
     function createOverlay() {
-        ensureStyles();
+        var host = document.createElement('prerollads-overlay');
+        host.setAttribute('style', HOST_STYLE);
+        var shadow = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+        var style = document.createElement('style');
+        style.textContent = CSS;
+        shadow.appendChild(style);
+
         var root = el('div', 'prerollads-overlay');
         root.setAttribute('role', 'dialog');
         root.setAttribute('aria-label', t('ad'));
@@ -207,13 +232,17 @@
         var optOut = el('button', 'prerollads-btn prerollads-optout', t('optOut'));
         var skip = el('button', 'prerollads-btn prerollads-skip prerollads-hidden');
         var unmute = el('button', 'prerollads-btn prerollads-unmute prerollads-hidden', t('unmute'));
-        [learn, optOut, skip, unmute].forEach(function (b) { b.type = 'button'; });
+        var resume = el('button', 'prerollads-btn prerollads-resume prerollads-hidden', '\u25B6 ' + t('resume'));
+        var support = el('div', 'prerollads-support prerollads-hidden');
+        support.setAttribute('role', 'note');
+        [learn, optOut, skip, unmute, resume].forEach(function (b) { b.type = 'button'; });
 
-        ui.append(spinner, badge, learn, optOut, skip, unmute);
+        ui.append(spinner, support, badge, learn, optOut, skip, unmute, resume);
         root.append(video, ima, ui);
+        shadow.appendChild(root);
 
         // In fullscreen (e.g. auto-played next episode) only the fullscreen element is visible.
-        (document.fullscreenElement || document.webkitFullscreenElement || document.body).appendChild(root);
+        (document.fullscreenElement || document.webkitFullscreenElement || document.body).appendChild(host);
 
         return {
             root: root,
@@ -225,6 +254,8 @@
             optOut: optOut,
             skip: skip,
             unmute: unmute,
+            resume: resume,
+            support: support,
             show: function (node, visible) { node.classList.toggle('prerollads-hidden', !visible); },
             destroy: function () {
                 try {
@@ -233,7 +264,7 @@
                     video.load();
                 } catch (e) { /* ignore */ }
 
-                root.remove();
+                host.remove();
             }
         };
     }
@@ -303,10 +334,17 @@
         var video = ui.video;
         var on = function (target, type, fn) { target.addEventListener(type, fn, { signal: self.listeners.signal }); };
 
-        return loadVastLib().then(function (lib) {
+        return loadVastLib().catch(function (e) {
+            self.reason = 'ScriptLoad';
+            throw e;
+        }).then(function (lib) {
             var client = new lib.VASTClient();
             var remaining = Math.max(1000, ctx.deadline - Date.now());
-            return client.get(self.tag.Url, { timeout: remaining, wrapperLimit: 5, resolveAll: true }).then(function (response) {
+            return client.get(self.tag.Url, { timeout: remaining, wrapperLimit: 5, resolveAll: true }).catch(function (e) {
+                // Network error, blocked request (ad blocker, DNS filter), CORS, timeout or invalid XML.
+                self.reason = 'VastFetch';
+                throw e;
+            }).then(function (response) {
                 var pick = pickLinearAd(response, video);
                 if (!pick) {
                     try {
@@ -347,7 +385,16 @@
                     on(video, 'pause', function () {
                         if (!video.ended) {
                             tracker.setPaused(true);
+                            // Paused (by the browser, the OS media keys or another script): let the user resume.
+                            ui.show(ui.resume, self.started);
                         }
+                    });
+                    on(video, 'play', function () { ui.show(ui.resume, false); });
+                    on(ui.resume, 'click', function () {
+                        video.play().catch(function () {
+                            video.muted = true;
+                            video.play().catch(function () { /* the watchdog / hard cap will end it */ });
+                        });
                     });
                     on(video, 'timeupdate', function () {
                         lastProgressAt = Date.now();
@@ -368,6 +415,8 @@
                     });
                     on(video, 'error', function () {
                         tracker.error({ ERRORCODE: self.started ? 405 : 401 });
+                        self.reason = 'Media';
+                        warn('ad media error', video.error && video.error.code, pick.mediaFile.fileURL);
                         resolve('error');
                     });
                     on(video, 'click', function () {
@@ -390,6 +439,7 @@
                     // A stalled ad must not hold the media hostage.
                     self.watchdog = setInterval(function () {
                         if (self.started && !video.paused && Date.now() - lastProgressAt > STALL_TIMEOUT_MS) {
+                            self.reason = 'Stall';
                             resolve('error');
                         }
                     }, 1000);
@@ -400,8 +450,13 @@
                             // Autoplay with sound blocked: play muted and offer to unmute.
                             video.muted = true;
                             ui.show(ui.unmute, true);
-                            video.play().catch(function () { resolve('error'); });
+                            video.play().catch(function () {
+                                self.reason = 'Autoplay';
+                                resolve('error');
+                            });
                         } else {
+                            self.reason = 'Media';
+                            warn('ad play() failed', err && err.name, err && err.message);
                             resolve('error');
                         }
                     });
@@ -425,7 +480,7 @@
             this.ctx.ui.video.muted = false;
         } catch (e) { /* ignore */ }
 
-        ['badge', 'learn', 'skip', 'unmute'].forEach(function (k) { this.ctx.ui.show(this.ctx.ui[k], false); }, this);
+        ['badge', 'learn', 'skip', 'unmute', 'resume'].forEach(function (k) { this.ctx.ui.show(this.ctx.ui[k], false); }, this);
     };
 
     // ---------------------------------------------------------------- Google IMA engine (optional)
@@ -475,7 +530,10 @@
         var ctx = self.ctx;
         var ui = ctx.ui;
 
-        return loadIma(Math.max(500, ctx.deadline - Date.now())).then(function (ima) {
+        return loadIma(Math.max(500, ctx.deadline - Date.now())).catch(function (e) {
+            self.reason = 'SdkLoad';
+            throw e;
+        }).then(function (ima) {
             ui.root.classList.add('prerollads-ima-mode');
             ui.show(ui.imaContainer, true);
             try {
@@ -498,9 +556,16 @@
                         code = ev.getError().getErrorCode();
                     } catch (e) { /* ignore */ }
 
-                    log('IMA error', code);
+                    warn('IMA error', code);
                     // 1009: empty VAST response; 303: no ads after wrappers.
-                    resolve(!self.started && (code === 1009 || code === 303) ? 'nofill' : 'error');
+                    if (!self.started && (code === 1009 || code === 303)) {
+                        resolve('nofill');
+                        return;
+                    }
+
+                    self.reason = [400, 401, 402, 403, 405, 1007].indexOf(code) >= 0 ? 'Media'
+                        : [100, 101, 102, 301, 302, 1010, 1012].indexOf(code) >= 0 ? 'VastFetch' : 'Other';
+                    resolve('error');
                 };
 
                 self.adsLoader.addEventListener(ima.AdErrorEvent.Type.AD_ERROR, onError, false);
@@ -540,6 +605,7 @@
                         mgr.init(w(), h(), ima.ViewMode.FULLSCREEN);
                         mgr.start();
                     } catch (e) {
+                        self.reason = 'Other';
                         resolve('error');
                     }
                 }, false);
@@ -581,6 +647,12 @@
 
     function runAdSession(deps, apiClient, decision, startedAt) {
         var ui = createOverlay();
+        if (typeof decision.SupportMessage === 'string') {
+            // Admin text as-is (textContent: never interpreted as HTML), or the default in the user's language.
+            ui.support.textContent = decision.SupportMessage || t('support');
+            ui.show(ui.support, true);
+        }
+
         var deadline = startedAt + Math.max(1, decision.TimeoutSeconds || 8) * 1000;
         var finished = false;
         var abortCurrent = null;
@@ -617,6 +689,20 @@
             });
         });
 
+        // Leaving the page during the ad: stop it and cancel the playback the user walked away from,
+        // instead of leaving a paused overlay behind.
+        var onNavigate = null;
+        var navigatePromise = new Promise(function (resolve) {
+            onNavigate = function () {
+                if (!finished) {
+                    resolve('navigate');
+                    abort('navigate');
+                }
+            };
+            window.addEventListener('hashchange', onNavigate);
+            window.addEventListener('popstate', onNavigate);
+        });
+
         function runTag(tag) {
             var ctx = {
                 ui: ui,
@@ -626,7 +712,13 @@
                     clearTimeout(startTimer);
                     ui.show(ui.spinner, false);
                     reportEvent(apiClient, 'Impression', tag.Id);
-                    hardCapTimer = setTimeout(function () { abort('error'); }, MAX_AD_PLAYTIME_MS);
+                    hardCapTimer = setTimeout(function () {
+                        if (engine) {
+                            engine.reason = 'Stall';
+                        }
+
+                        abort('error');
+                    }, MAX_AD_PLAYTIME_MS);
                 }
             };
             engine = tag.Engine === 'Ima' ? new ImaEngine(ctx, tag) : new VastEngine(ctx, tag);
@@ -636,19 +728,22 @@
             try {
                 run = engine.start();
             } catch (e) {
-                run = Promise.resolve('error');
+                engine.reason = 'Other';
+            run = Promise.resolve('error');
             }
 
-            return Promise.race([run.catch(function (e) { log('tag failed', tag.Name, e); return 'error'; }), aborted])
+            var current = engine;
+            return Promise.race([run.catch(function (e) { warn('tag failed', tag.Name, e); return 'error'; }), aborted])
                 .then(function (outcome) {
                     try {
-                        engine.destroy(outcome);
+                        current.destroy(outcome);
                     } catch (e) { /* ignore */ }
 
+                    var reason = outcome === 'nofill' ? 'NoFill' : (outcome === 'error' ? (current.reason || 'Other') : null);
                     engine = null;
                     abortCurrent = null;
                     clearTimeout(hardCapTimer);
-                    return outcome;
+                    return { outcome: outcome, reason: reason };
                 });
         }
 
@@ -670,10 +765,16 @@
                     return { done: true, outcome: 'timeout', tag: tag };
                 }
 
-                return runTag(tag).then(function (outcome) {
-                    log('tag', tag.Name, '->', outcome);
+                return runTag(tag).then(function (result) {
+                    var outcome = result.outcome;
+                    if (result.reason) {
+                        warn('tag', tag.Name, '->', outcome, '(' + result.reason + ')');
+                    } else {
+                        log('tag', tag.Name, '->', outcome);
+                    }
+
                     if (outcome === 'error' || outcome === 'nofill') {
-                        reportEvent(apiClient, 'Error', tag.Id);
+                        reportEvent(apiClient, 'Error', tag.Id, result.reason);
                         // Once an ad was shown, do not chain another one.
                         return { done: adStarted, outcome: outcome, tag: tag };
                     }
@@ -683,7 +784,11 @@
             });
         }, Promise.resolve({ done: false }));
 
-        return Promise.race([chain, optOutPromise.then(function () { return { done: true, outcome: 'optout' }; })])
+        return Promise.race([
+            chain,
+            optOutPromise.then(function () { return { done: true, outcome: 'optout' }; }),
+            navigatePromise.then(function () { return { done: true, outcome: 'navigate' }; })
+        ])
             .then(function (state) {
                 if (state.outcome === 'complete') {
                     reportEvent(apiClient, 'Complete', state.tag && state.tag.Id);
@@ -692,9 +797,13 @@
                 } else if (state.outcome === 'timeout') {
                     reportEvent(apiClient, 'Timeout', state.tag && state.tag.Id);
                 }
+
+                return state.outcome;
             })
             .finally(function () {
                 finished = true;
+                window.removeEventListener('hashchange', onNavigate);
+                window.removeEventListener('popstate', onNavigate);
                 abort('abort');
                 clearTimeout(startTimer);
                 clearTimeout(hardCapTimer);
@@ -723,7 +832,12 @@
                 return undefined;
             }
 
-            return runAdSession(deps, apiClient, decision, startedAt).then(function () {
+            return runAdSession(deps, apiClient, decision, startedAt).then(function (outcome) {
+                if (outcome === 'navigate') {
+                    // The user left the page during the ad: cancel this playback.
+                    return 'cancel';
+                }
+
                 if (options.fullscreen) {
                     try {
                         deps.loading.show();
@@ -827,6 +941,7 @@
             // Run after built-in interceptors (e.g. play access validation) so we never show an ad for a denied playback.
             this.order = 100;
             this.deps = deps || {};
+            globalizeRef = this.deps.globalize || null;
 
             try {
                 wrapPlay(this.deps.playbackManager);
@@ -851,10 +966,21 @@
 
         intercept(options) {
             var self = this;
-            // Never reject: a rejection cancels playback in jellyfin-web.
-            return new Promise(function (resolve) {
+            // A rejection cancels playback in jellyfin-web: only done when the user left the page during the ad.
+            // Any failure of ours resolves, so the media plays.
+            return new Promise(function (resolve, reject) {
                 try {
-                    runPreroll(self.deps, options).then(function () { resolve(); }, function (e) {
+                    runPreroll(self.deps, options).then(function (result) {
+                        if (result === 'cancel') {
+                            try {
+                                self.deps.loading.hide();
+                            } catch (e) { /* ignore */ }
+
+                            reject(new Error('Playback cancelled: user left during the pre-roll'));
+                        } else {
+                            resolve();
+                        }
+                    }, function (e) {
                         log('pre-roll skipped:', e && e.message ? e.message : e);
                         resolve();
                     });

@@ -25,11 +25,13 @@ public sealed record ClientAdTag(
 /// <param name="Reason">Why (for debugging).</param>
 /// <param name="TimeoutSeconds">Max wait for an ad to start.</param>
 /// <param name="Tags">Waterfall of tags to try in order; empty when no ad.</param>
+/// <param name="SupportMessage">Banner text shown on the ad: null for no banner, empty for the client's default text in the user's language.</param>
 public sealed record DecisionResponse(
     bool ShowAd,
     [property: JsonConverter(typeof(JsonStringEnumConverter<DecisionReason>))] DecisionReason Reason,
     int TimeoutSeconds,
-    IReadOnlyList<ClientAdTag> Tags);
+    IReadOnlyList<ClientAdTag> Tags,
+    string? SupportMessage = null);
 
 /// <summary>
 /// The current user's effective ad preference.
@@ -69,6 +71,9 @@ public sealed class AdEventRequest
 
     /// <summary>Gets or sets the tag id, if the event relates to a tag.</summary>
     public string? TagId { get; set; }
+
+    /// <summary>Gets or sets why a tag failed (error events): an <see cref="AdErrorReason"/> name.</summary>
+    public string? Reason { get; set; }
 }
 
 /// <summary>

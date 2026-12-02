@@ -23,6 +23,21 @@ public class AdServiceTests
     }
 
     [Fact]
+    public void Decide_SupportMessage_DefaultCustomAndHidden()
+    {
+        _s.Preferences.Set(_user, true);
+        var service = _s.CreateAdService();
+
+        Assert.Equal(string.Empty, service.Decide(_user, Guid.NewGuid(), true, "https://srv").SupportMessage);
+
+        _s.Config.Configuration.SupportMessage = "  Merci de soutenir le serveur !  ";
+        Assert.Equal("Merci de soutenir le serveur !", service.Decide(_user, Guid.NewGuid(), true, "https://srv").SupportMessage);
+
+        _s.Config.Configuration.ShowSupportMessage = false;
+        Assert.Null(service.Decide(_user, Guid.NewGuid(), true, "https://srv").SupportMessage);
+    }
+
+    [Fact]
     public void Decide_NoAd_SendsNoTags()
     {
         var d = _s.CreateAdService().Decide(_user, Guid.NewGuid(), true, "https://srv");

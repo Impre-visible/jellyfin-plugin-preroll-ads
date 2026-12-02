@@ -23,12 +23,18 @@ public sealed class JsonStatsStore : IStatsStore
     }
 
     /// <inheritdoc />
-    public void Record(DateOnly day, AdEventType type, string? tagId)
+    public void Record(DateOnly day, AdEventType type, string? tagId, AdErrorReason? reason = null)
     {
         lock (_lock)
         {
             var stats = GetOrAdd(day);
             stats.Increment(type);
+            if (type == AdEventType.Error)
+            {
+                var key = (reason ?? AdErrorReason.Other).ToString();
+                stats.ErrorReasons[key] = stats.ErrorReasons.GetValueOrDefault(key) + 1;
+            }
+
             if (!string.IsNullOrEmpty(tagId))
             {
                 if (!stats.ByTag.TryGetValue(tagId, out var counters))

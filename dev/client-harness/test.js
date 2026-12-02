@@ -124,7 +124,78 @@ function check(name, cond, info) { console.log((cond ? 'PASS ' : 'FAIL ') + name
 
   await page.screenshot({ path: 'prefs.png' });
 
-  // 13. Google sample tags (network)
+  // 13. Hostile page: global CSS on video/button and a script pausing every <video> (themes, other plugins)
+  await page.evaluate(() => {
+    const st = document.createElement('style');
+    st.id = 'hostile';
+    st.textContent = 'video{position:fixed!important;left:186px!important;object-position:right!important;z-index:2147483647!important}button{display:none!important}';
+    document.head.appendChild(st);
+    window.__pauser = setInterval(() => document.querySelectorAll('video').forEach(v => v.pause()), 200);
+  });
+  await reset(decision([tag('local', BASE + '/static/vast.xml')]));
+  p = page.evaluate(i => window.__intercept(i), movie);
+  await page.waitForSelector('.prerollads-badge:not(.prerollads-hidden)');
+  await page.waitForTimeout(1500);
+  const iso = await page.evaluate(() => {
+    const host = document.querySelector('prerollads-overlay');
+    const v = host.shadowRoot.querySelector('video');
+    const b = host.shadowRoot.querySelector('.prerollads-optout').getBoundingClientRect();
+    return { found: document.querySelectorAll('video').length, left: v.getBoundingClientRect().left, time: v.currentTime, optOutVisible: b.width > 0 && b.height > 0 };
+  });
+  check('ad video hidden from page scripts (shadow DOM)', iso.found === 0, iso);
+  check('page CSS cannot move the ad video', iso.left === 0, iso);
+  check('page CSS cannot hide the buttons', iso.optOutVisible, iso);
+  check('page script cannot pause the ad', iso.time > 1, iso);
+  r = await p;
+  check('hostile page: ad completes, media starts', r.events.join() === 'Impression,Complete', r);
+  await page.evaluate(() => { clearInterval(window.__pauser); document.getElementById('hostile').remove(); });
+
+  // 14. Paused ad shows a Resume button
+  await reset(decision([tag('local', BASE + '/static/vast.xml')]));
+  p = page.evaluate(i => window.__intercept(i), movie);
+  await page.waitForSelector('.prerollads-badge:not(.prerollads-hidden)');
+  await page.evaluate(() => document.querySelector('prerollads-overlay').shadowRoot.querySelector('video').pause());
+  check('paused ad shows Resume', await page.waitForSelector('.prerollads-resume:not(.prerollads-hidden)', { timeout: 2000 }).then(() => true, () => false));
+  await page.click('.prerollads-resume');
+  check('Resume hides itself and plays', await page.waitForSelector('.prerollads-resume.prerollads-hidden', { state: 'attached', timeout: 2000 }).then(() => true, () => false));
+  r = await p;
+  check('resumed ad completes', r.events.join() === 'Impression,Complete', r);
+
+  // 15. Leaving the page during the ad cancels playback and removes the overlay
+  await reset(decision([tag('local', BASE + '/static/vast.xml')]));
+  p = page.evaluate(i => window.__intercept(i), movie);
+  await page.waitForSelector('.prerollads-badge:not(.prerollads-hidden)');
+  await page.evaluate(() => { location.hash = '#/home'; });
+  r = await p;
+  check('navigation during ad cancels playback', !!r.rejected && (await overlayCount()) === 0, r);
+
+  // 16. Support banner: language follows Jellyfin (globalize), custom text as plain text, hidden when null
+  const bannerText = async (d, locale) => {
+    await reset(d, locale ? `window.__deps.globalize = { getCurrentLocale: () => '${locale}' }; window.__plugin.deps.globalize = window.__deps.globalize;` : '');
+    if (locale) await page.evaluate(() => { window.__boot(); });
+    const pr = page.evaluate(i => window.__intercept(i), movie);
+    await page.waitForSelector('.prerollads-overlay');
+    await page.waitForTimeout(300);
+    const res = await page.evaluate(() => {
+      const el = document.querySelector('prerollads-overlay').shadowRoot.querySelector('.prerollads-support');
+      return { visible: !el.classList.contains('prerollads-hidden'), text: el.textContent, html: el.innerHTML, optOut: document.querySelector('prerollads-overlay').shadowRoot.querySelector('.prerollads-optout').textContent };
+    });
+    await page.click('.prerollads-optout');
+    await pr;
+    return res;
+  };
+  const withMsg = (m) => Object.assign(decision([tag('slow', BASE + '/slow.xml')]), { SupportMessage: m });
+  let b = await bannerText(withMsg(''), null);
+  check('banner: default text in French (page lang)', b.visible && b.text.startsWith('Cette publicité aide') && b.optOut === 'Ne plus afficher de publicités', b);
+  b = await bannerText(withMsg(''), 'en-US');
+  check('banner: follows Jellyfin language (English)', b.visible && b.text.startsWith('This ad helps') && b.optOut === "Don't show ads anymore", b);
+  b = await bannerText(withMsg('<img src=x onerror="window.__xss=1">Merci !'), 'fr');
+  check('banner: custom text shown literally (no HTML)', b.visible && b.text.startsWith('<img') && !b.html.includes('<img') && !(await page.evaluate(() => window.__xss)), b);
+  b = await bannerText(withMsg(null), 'fr');
+  check('banner: hidden when disabled', !b.visible, b);
+  await page.evaluate(() => { delete window.__deps.globalize; delete window.__plugin.deps.globalize; });
+
+  // 17. Google sample tags (network)
   if (!process.env.OFFLINE) {
     const G = 'https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dlinear&ciu_szs=300x250%2C728x90&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&impl=s&correlator=' + Date.now();
     await reset(decision([tag('gam-vast', G)], 10));

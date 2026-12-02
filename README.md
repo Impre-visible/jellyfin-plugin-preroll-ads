@@ -87,6 +87,7 @@ script yourself in the jellyfin-web folder served by your server (redo it after 
 | Non-personalized ads (`npa=1`) | on |
 | `description_url` | server URL seen by the client |
 | Users exempted by the admin | none |
+| Banner on the ad explaining that it supports the server, with optional custom text | on, default text |
 
 The page also lists every user's explicit choice and shows 30 days of anonymous stats: impressions, completed,
 skipped, errors (including no-fill), timeouts, opt-outs from the ad overlay, and number of users with ads off.
@@ -100,6 +101,13 @@ Stats contain no user ids.
 - The choice is stored **on the server, per user** (`<config>/plugins/configurations/PrerollAds/preferences.json`),
   not in the browser, so it follows the user on every device. It is deleted when the user is deleted.
 - A user can only read and change their own choice: the API always takes the user from the access token.
+
+## Languages
+
+Everything users see (ad overlay, support banner, "Don't show ads anymore", settings section, messages) is in
+**English and French** and follows each user's Jellyfin display language. Other languages fall back to English;
+adding one is a matter of adding a block to `STRINGS` in `Web/client.js`. A custom banner text set by the admin
+is shown as written. The admin page is in English.
 
 ## Supported clients
 

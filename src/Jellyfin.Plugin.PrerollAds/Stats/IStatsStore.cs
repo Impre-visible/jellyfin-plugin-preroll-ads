@@ -9,7 +9,8 @@ public interface IStatsStore
     /// <param name="day">The day (server UTC).</param>
     /// <param name="type">The event.</param>
     /// <param name="tagId">The tag, if any; must be a known tag id.</param>
-    void Record(DateOnly day, AdEventType type, string? tagId);
+    /// <param name="reason">Why it failed, for <see cref="AdEventType.Error"/>.</param>
+    void Record(DateOnly day, AdEventType type, string? tagId, AdErrorReason? reason = null);
 
     /// <summary>Records how many users have ads turned off.</summary>
     /// <param name="day">The day.</param>

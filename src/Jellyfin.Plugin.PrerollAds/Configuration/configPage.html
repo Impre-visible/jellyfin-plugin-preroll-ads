@@ -47,6 +47,20 @@
                             </select>
                             <div class="fieldDescription">Every user can always change their own choice in their settings or with the button on the ad.</div>
                         </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label">
+                                <input id="paShowSupport" type="checkbox" is="emby-checkbox" />
+                                <span>Show a banner on the ad explaining that it supports the server</span>
+                            </label>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="paSupportMessage">Banner text</label>
+                            <input id="paSupportMessage" type="text" is="emby-input" maxlength="200" />
+                            <div class="fieldDescription">
+                                Empty: a default text in each user's language (English: "This ad helps keep this server free. Thank you for your support!",
+                                French: "Cette publicité aide à garder ce serveur gratuit. Merci pour votre soutien !"). A custom text is shown as written to everyone.
+                            </div>
+                        </div>
                     </div>
 
                     <div class="verticalSection">
@@ -134,7 +148,13 @@
 
                 <div class="verticalSection" style="margin-top:2em;">
                     <h3 class="sectionTitle">Stats (last 30 days, UTC)</h3>
-                    <div class="fieldDescription">Anonymous daily counters. "Errors" includes no-fill.</div>
+                    <div class="fieldDescription">
+                        Anonymous daily counters. "Errors" includes no-fill. Error reasons:
+                        <b>VastFetch</b> the ad request failed or was blocked (ad blocker, DNS filter, network, CORS, timeout);
+                        <b>NoFill</b> the ad server had no ad; <b>Media</b> the ad video could not play;
+                        <b>Autoplay</b> the browser refused to play it; <b>SdkLoad</b> Google IMA SDK blocked;
+                        <b>ScriptLoad</b> built-in VAST library not loaded; <b>Stall</b> the ad froze or ran too long.
+                    </div>
                     <div class="pa-scroll"><table id="paStats"></table></div>
                 </div>
             </div>
@@ -243,7 +263,15 @@
                     var cols = ['Impressions', 'Completes', 'Skips', 'Errors', 'Timeouts', 'OverlayOptOuts', 'OptedOutUsers'];
                     var labels = ['Impressions', 'Completed', 'Skipped', 'Errors', 'Timeouts', 'Opt-outs on ad', 'Users with ads off'];
                     var totals = cols.map(function () { return 0; });
+                    var reasonTotals = {};
+                    function reasonsText(map) {
+                        return Object.keys(map || {}).sort(function (a, b) { return map[b] - map[a]; })
+                            .map(function (k) { return esc(k) + ' ' + map[k]; }).join(', ');
+                    }
+
                     var rows = days.slice().reverse().map(function (d) {
+                        var reasons = d.Stats.ErrorReasons || {};
+                        Object.keys(reasons).forEach(function (k) { reasonTotals[k] = (reasonTotals[k] || 0) + reasons[k]; });
                         return '<tr><td>' + esc(d.Date) + '</td>' + cols.map(function (c, i) {
                             var v = d.Stats[c];
                             if (i < cols.length - 1) {
@@ -251,11 +279,12 @@
                             }
 
                             return '<td class="num">' + (v == null ? '-' : v) + '</td>';
-                        }).join('') + '</tr>';
+                        }).join('') + '<td>' + reasonsText(reasons) + '</td></tr>';
                     });
                     var last = days.length ? days[days.length - 1].Stats.OptedOutUsers : null;
-                    $('#paStats').innerHTML = '<tr><th>Day</th>' + labels.map(function (l) { return '<th class="num">' + l + '</th>'; }).join('') + '</tr>' +
-                        '<tr><td><b>Total</b></td>' + totals.map(function (v, i) { return '<td class="num"><b>' + (i < cols.length - 1 ? v : (last == null ? '-' : last)) + '</b></td>'; }).join('') + '</tr>' +
+                    $('#paStats').innerHTML = '<tr><th>Day</th>' + labels.map(function (l) { return '<th class="num">' + l + '</th>'; }).join('') + '<th>Error reasons</th></tr>' +
+                        '<tr><td><b>Total</b></td>' + totals.map(function (v, i) { return '<td class="num"><b>' + (i < cols.length - 1 ? v : (last == null ? '-' : last)) + '</b></td>'; }).join('') +
+                        '<td><b>' + reasonsText(reasonTotals) + '</b></td></tr>' +
                         rows.join('');
                 }
 
@@ -293,6 +322,8 @@
                         $('#paTimeout').value = config.AdLoadTimeoutSeconds;
                         $('#paNpa').checked = config.NonPersonalizedAds;
                         $('#paDescriptionUrl').value = config.DescriptionUrl || '';
+                        $('#paShowSupport').checked = config.ShowSupportMessage !== false;
+                        $('#paSupportMessage').value = config.SupportMessage || '';
                         tags = (config.AdTags || []).map(function (t) { return Object.assign({}, t); });
                         renderTags();
                         renderExempt(r[1], (config.ExemptUserIds || []).map(function (id) { return id.replace(/-/g, ''); }));
@@ -329,6 +360,8 @@
                         config.AdLoadTimeoutSeconds = Math.min(60, Math.max(1, parseInt($('#paTimeout').value, 10) || 8));
                         config.NonPersonalizedAds = $('#paNpa').checked;
                         config.DescriptionUrl = $('#paDescriptionUrl').value.trim();
+                        config.ShowSupportMessage = $('#paShowSupport').checked;
+                        config.SupportMessage = $('#paSupportMessage').value.trim().slice(0, 200);
                         config.AdTags = tags.map(function (t) {
                             return { Id: t.Id || newId(), Name: (t.Name || '').trim() || 'Tag', Url: (t.Url || '').trim(), Engine: t.Engine || 'Vast', Enabled: t.Enabled !== false };
                         });
