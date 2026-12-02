@@ -61,3 +61,15 @@ public class WebTransformationsTests
         Assert.Contains("Jellyfin.Plugin.PrerollAds.Web.vendor.vast-client.min.js", names);
     }
 }
+
+public class FileTransformationRegistrarTests
+{
+    // Regression: with "^index\.html$" our transformation was skipped whenever another plugin
+    // registered "index.html" (File Transformation runs only one pattern group per file).
+    [Fact]
+    public void UsesTheSharedFileNameKeys()
+    {
+        Assert.Equal("index.html", Jellyfin.Plugin.PrerollAds.Injection.FileTransformationRegistrar.IndexPattern);
+        Assert.Equal("config.json", Jellyfin.Plugin.PrerollAds.Injection.FileTransformationRegistrar.ConfigPattern);
+    }
+}

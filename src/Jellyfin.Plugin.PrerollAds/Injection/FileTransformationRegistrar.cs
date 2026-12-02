@@ -14,6 +14,17 @@ public sealed class FileTransformationRegistrar : IHostedService
     internal static readonly Guid IndexTransformId = Guid.Parse("8d3f0a41-5b8e-4c55-9f0e-2a1c7d6b9e01");
     internal static readonly Guid ConfigTransformId = Guid.Parse("8d3f0a41-5b8e-4c55-9f0e-2a1c7d6b9e02");
 
+    /// <summary>
+    /// File Transformation groups transformations by the exact pattern string and runs a single group per
+    /// file: the key equal to the file name if any, else the first regex that matches. Other plugins
+    /// (Jellyfin Enhanced, Home Sections...) register "index.html", so any other spelling such as
+    /// "^index\.html$" is silently skipped as soon as one of them is installed. Use the shared keys.
+    /// </summary>
+    internal const string IndexPattern = "index.html";
+
+    /// <summary>Shared key for config.json, see <see cref="IndexPattern"/>.</summary>
+    internal const string ConfigPattern = "config.json";
+
     private readonly ILogger<FileTransformationRegistrar> _logger;
     private readonly InjectionState _state;
 
@@ -71,8 +82,8 @@ public sealed class FileTransformationRegistrar : IHostedService
         var className = typeof(WebTransformations).FullName;
         foreach (var (id, pattern, method) in new[]
         {
-            (IndexTransformId, "^index\\.html$", nameof(WebTransformations.TransformIndexHtml)),
-            (ConfigTransformId, "^config\\.json$", nameof(WebTransformations.TransformConfigJson)),
+            (IndexTransformId, IndexPattern, nameof(WebTransformations.TransformIndexHtml)),
+            (ConfigTransformId, ConfigPattern, nameof(WebTransformations.TransformConfigJson)),
         })
         {
             var json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>

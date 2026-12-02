@@ -19,6 +19,27 @@ if [ ! -f plugins/FileTransformation/Jellyfin.Plugin.FileTransformation.dll ]; t
   rm -rf "$tmp"
 fi
 
+# Simulate another plugin injecting into index.html under the common "index.html" key
+# (File Transformation runs only one pattern group per file: we must share that key).
+ft_cfg="plugins/configurations/Jellyfin.Plugin.FileTransformation.xml"
+if [ ! -f "$ft_cfg" ]; then
+  mkdir -p plugins/configurations
+  cat > "$ft_cfg" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<PluginConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <DebugLoggingState>Disabled</DebugLoggingState>
+  <Transformations>
+    <PluginDefinedTransformation>
+      <Id>11111111-2222-3333-4444-555555555555</Id>
+      <FilenamePattern>index.html</FilenamePattern>
+      <SearchText>&lt;/head&gt;</SearchText>
+      <ReplaceText>&lt;script data-competitor&gt;&lt;/script&gt;&lt;/head&gt;</ReplaceText>
+    </PluginDefinedTransformation>
+  </Transformations>
+</PluginConfiguration>
+XML
+fi
+
 echo "Building Pre-roll Ads..."
 dotnet build ../src/Jellyfin.Plugin.PrerollAds -c Debug --nologo -v quiet
 cp ../src/Jellyfin.Plugin.PrerollAds/bin/Debug/net10.0/Jellyfin.Plugin.PrerollAds.dll plugins/PrerollAds/

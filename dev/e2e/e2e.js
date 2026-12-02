@@ -77,6 +77,9 @@ async function bootstrap() {
     AdTags: [{ Id: 'sample', Name: 'Google sample', Url: VAST_URL, Engine: ENGINE, Enabled: true }],
   });
   check('admin saves plugin config', (await api(`/Plugins/${PLUGIN}/Configuration`, { method: 'POST', token: admin.token, body: cfg })).status === 204);
+  const indexHtml = await (await fetch(BASE + '/web/index.html')).text();
+  check('script injected in index.html', indexHtml.includes('data-preroll-ads'));
+  if (indexHtml.includes('data-competitor')) check('...alongside another plugin\'s index.html transformation', true);
   check('status reports injection', (await api('/PrerollAds/Status', { token: admin.token })).json.FileTransformationRegistered === true);
 
   // ---- API-level checks
