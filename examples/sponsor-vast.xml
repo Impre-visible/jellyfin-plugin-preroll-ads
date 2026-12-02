@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Minimal VAST 4.1 file for a direct sponsor. Host it anywhere over HTTPS (with CORS allowed for your
+  Jellyfin origin, e.g. "Access-Control-Allow-Origin: *") and use its URL as a tag with the built-in VAST engine.
+  Replace every https://sponsor.example/ URL. The sponsor may add their own <Impression> pixel to audit views.
+-->
+<VAST version="4.1">
+  <Ad id="sponsor-2026-12">
+    <InLine>
+      <AdSystem>Direct</AdSystem>
+      <AdTitle>Sponsor name</AdTitle>
+      <!-- [CACHEBUSTING] is replaced by the player on every request. -->
+      <Impression><![CDATA[https://sponsor.example/pixel/impression?cb=[CACHEBUSTING]]]></Impression>
+      <Creatives>
+        <Creative>
+          <!-- Remove skipoffset to make the ad non-skippable. -->
+          <Linear skipoffset="00:00:05">
+            <Duration>00:00:15</Duration>
+            <TrackingEvents>
+              <Tracking event="complete"><![CDATA[https://sponsor.example/pixel/complete]]></Tracking>
+            </TrackingEvents>
+            <VideoClicks>
+              <ClickThrough><![CDATA[https://sponsor.example/]]></ClickThrough>
+            </VideoClicks>
+            <MediaFiles>
+              <!-- Provide H.264 MP4 (widest support) and optionally WebM. -->
+              <MediaFile delivery="progressive" type="video/mp4" width="1920" height="1080"><![CDATA[https://sponsor.example/ad-1080p.mp4]]></MediaFile>
+              <MediaFile delivery="progressive" type="video/mp4" width="1280" height="720"><![CDATA[https://sponsor.example/ad-720p.mp4]]></MediaFile>
+              <MediaFile delivery="progressive" type="video/webm" width="1280" height="720"><![CDATA[https://sponsor.example/ad-720p.webm]]></MediaFile>
+            </MediaFiles>
+          </Linear>
+        </Creative>
+      </Creatives>
+    </InLine>
+  </Ad>
+</VAST>
