@@ -1,18 +1,871 @@
-/* Pre-roll Ads client - placeholder, replaced in the next commit. */
+/*!
+ * Pre-roll Ads for Jellyfin - client script (GPL-3.0)
+ * https://github.com/Impre-visible/jellyfin-plugin-preroll-ads
+ *
+ * Loaded by jellyfin-web's pluginManager as a "preplayintercept" plugin (see config.json "plugins").
+ * ABSOLUTE RULE: an ad must never block playback. intercept() always resolves, whatever happens.
+ */
 (function () {
     'use strict';
-    window.PrerollAdsPlugin = async function () {
-        return class PrerollAdsPlugin {
-            constructor() {
-                this.name = 'Pre-roll Ads';
-                this.id = 'prerollads';
-                this.type = 'preplayintercept';
-                this.priority = 0;
-            }
 
-            intercept() {
-                return Promise.resolve();
+    var LOG = '[PrerollAds]';
+    var OVERLAY_Z = 2147483000;
+    var DECISION_TIMEOUT_MS = 3000;
+    var STALL_TIMEOUT_MS = 10000;
+    var MAX_AD_PLAYTIME_MS = 3 * 60 * 1000;
+    var USER_PLAY_WINDOW_MS = 2 * 60 * 1000;
+    var IMA_SDK_URL = 'https://imasdk.googleapis.com/js/sdkloader/ima3.js';
+
+    // Base URL of this script (".../PrerollAds/"), used to load the vendored vast-client from the same origin.
+    var SCRIPT_BASE = (function () {
+        try {
+            return new URL('.', document.currentScript.src).href;
+        } catch (e) {
+            return null;
+        }
+    })();
+
+    // ---------------------------------------------------------------- i18n
+
+    var STRINGS = {
+        en: {
+            ad: 'Ad',
+            optOut: "Don't show ads anymore",
+            skip: 'Skip ad',
+            skipIn: 'Skip in {0}',
+            learnMore: 'Learn more',
+            unmute: 'Unmute',
+            optedOutToast: 'Ads turned off. You can turn them back on in your settings.',
+            sectionTitle: 'Ads',
+            toggleLabel: 'Show ads before movies and episodes',
+            toggleHelp: 'Ads help fund this server. You can turn them off at any time.',
+            exempt: 'Your administrator turned ads off for your account.',
+            saveError: 'Could not save your ad preference.'
+        },
+        fr: {
+            ad: 'Publicité',
+            optOut: 'Ne plus afficher de publicités',
+            skip: 'Passer la pub',
+            skipIn: 'Passer dans {0}',
+            learnMore: 'En savoir plus',
+            unmute: 'Activer le son',
+            optedOutToast: 'Publicités désactivées. Vous pouvez les réactiver dans vos paramètres.',
+            sectionTitle: 'Publicités',
+            toggleLabel: 'Afficher des publicités avant les films et les épisodes',
+            toggleHelp: 'Les publicités aident à financer ce serveur. Vous pouvez les désactiver à tout moment.',
+            exempt: "Votre administrateur a désactivé les publicités pour votre compte.",
+            saveError: "Impossible d'enregistrer votre préférence."
+        }
+    };
+
+    function lang() {
+        return (document.documentElement.lang || navigator.language || 'en').toLowerCase();
+    }
+
+    function t(key, arg) {
+        var table = STRINGS[lang().split('-')[0]] || STRINGS.en;
+        var s = table[key] || STRINGS.en[key] || key;
+        return arg === undefined ? s : s.replace('{0}', arg);
+    }
+
+    function log() {
+        try {
+            console.debug.apply(console, [LOG].concat(Array.prototype.slice.call(arguments)));
+        } catch (e) { /* ignore */ }
+    }
+
+    function formatTime(seconds) {
+        seconds = Math.max(0, Math.ceil(seconds || 0));
+        return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    }
+
+    function withTimeout(promise, ms) {
+        return new Promise(function (resolve, reject) {
+            var timer = setTimeout(function () { reject(new Error('timeout')); }, Math.max(0, ms));
+            Promise.resolve(promise).then(
+                function (v) { clearTimeout(timer); resolve(v); },
+                function (e) { clearTimeout(timer); reject(e); });
+        });
+    }
+
+    // ---------------------------------------------------------------- server API
+
+    function getApiClient(deps, serverId) {
+        var sc = deps.ServerConnections;
+        try {
+            return (serverId && sc.getApiClient(serverId)) || sc.currentApiClient();
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function postJson(apiClient, path, body) {
+        return apiClient.ajax({
+            type: 'POST',
+            url: apiClient.getUrl(path),
+            data: JSON.stringify(body),
+            contentType: 'application/json'
+        });
+    }
+
+    function reportEvent(apiClient, type, tagId) {
+        // Fire and forget: stats must never delay or break playback.
+        try {
+            postJson(apiClient, 'PrerollAds/Events', { Type: type, TagId: tagId || null }).catch(function () { /* ignore */ });
+        } catch (e) { /* ignore */ }
+    }
+
+    // ---------------------------------------------------------------- user-initiated playback tracking
+
+    // playbackManager.play() is only called when a user starts playback (not for auto-played next items),
+    // so wrapping it tells "once per session" mode whether the next intercept is user initiated.
+    var lastUserPlayAt = 0;
+
+    function wrapPlay(playbackManager) {
+        if (!playbackManager || typeof playbackManager.play !== 'function' || playbackManager.play.__prerollAds) {
+            return;
+        }
+
+        var original = playbackManager.play;
+        var wrapped = function () {
+            lastUserPlayAt = Date.now();
+            return original.apply(this, arguments);
+        };
+        wrapped.__prerollAds = true;
+        playbackManager.play = wrapped;
+    }
+
+    function consumeUserPlayFlag() {
+        var initiated = lastUserPlayAt > 0 && Date.now() - lastUserPlayAt < USER_PLAY_WINDOW_MS;
+        lastUserPlayAt = 0;
+        return initiated;
+    }
+
+    // ---------------------------------------------------------------- styles & overlay
+
+    var CSS = [
+        '.prerollads-overlay{position:fixed;inset:0;z-index:' + OVERLAY_Z + ';background:#000;color:#fff;font-family:inherit;}',
+        '.prerollads-video,.prerollads-ima{position:absolute;inset:0;width:100%;height:100%;}',
+        '.prerollads-video{object-fit:contain;background:#000;}',
+        '.prerollads-ima{z-index:1;}',
+        '.prerollads-ui{position:absolute;inset:0;z-index:2;pointer-events:none;}',
+        '.prerollads-ui button,.prerollads-ui a{pointer-events:auto;}',
+        '.prerollads-badge{position:absolute;top:1em;left:1em;padding:.3em .6em;border-radius:.3em;background:rgba(0,0,0,.6);font-size:.9em;}',
+        '.prerollads-learn{position:absolute;top:1em;right:1em;}',
+        '.prerollads-btn{font:inherit;color:#fff;background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.5);border-radius:.3em;padding:.5em .9em;cursor:pointer;}',
+        '.prerollads-btn:hover,.prerollads-btn:focus{background:rgba(255,255,255,.2);outline:2px solid #fff;outline-offset:1px;}',
+        '.prerollads-optout{position:absolute;left:1em;bottom:1.2em;font-size:.85em;opacity:.85;}',
+        '.prerollads-skip{position:absolute;right:1em;bottom:1.2em;}',
+        '.prerollads-unmute{position:absolute;left:50%;bottom:1.2em;transform:translateX(-50%);}',
+        '.prerollads-spinner{position:absolute;top:50%;left:50%;width:3em;height:3em;margin:-1.5em;border:.3em solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:prerollads-spin 1s linear infinite;}',
+        '@keyframes prerollads-spin{to{transform:rotate(360deg);}}',
+        '.prerollads-hidden{display:none !important;}',
+        '.prerollads-ima-mode .prerollads-badge,.prerollads-ima-mode .prerollads-skip,.prerollads-ima-mode .prerollads-learn{display:none !important;}',
+        '.prerollads-ima-mode .prerollads-optout{bottom:4.5em;}'
+    ].join('\n');
+
+    function ensureStyles() {
+        if (document.getElementById('prerollads-style')) {
+            return;
+        }
+
+        var style = document.createElement('style');
+        style.id = 'prerollads-style';
+        style.textContent = CSS;
+        document.head.appendChild(style);
+    }
+
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) {
+            node.className = className;
+        }
+
+        if (text) {
+            node.textContent = text;
+        }
+
+        return node;
+    }
+
+    function createOverlay() {
+        ensureStyles();
+        var root = el('div', 'prerollads-overlay');
+        root.setAttribute('role', 'dialog');
+        root.setAttribute('aria-label', t('ad'));
+
+        var video = el('video', 'prerollads-video');
+        video.setAttribute('playsinline', '');
+        video.setAttribute('webkit-playsinline', '');
+        video.preload = 'auto';
+
+        var ima = el('div', 'prerollads-ima prerollads-hidden');
+        var ui = el('div', 'prerollads-ui');
+        var spinner = el('div', 'prerollads-spinner');
+        var badge = el('div', 'prerollads-badge prerollads-hidden');
+        var learn = el('button', 'prerollads-btn prerollads-learn prerollads-hidden', t('learnMore'));
+        var optOut = el('button', 'prerollads-btn prerollads-optout', t('optOut'));
+        var skip = el('button', 'prerollads-btn prerollads-skip prerollads-hidden');
+        var unmute = el('button', 'prerollads-btn prerollads-unmute prerollads-hidden', t('unmute'));
+        [learn, optOut, skip, unmute].forEach(function (b) { b.type = 'button'; });
+
+        ui.append(spinner, badge, learn, optOut, skip, unmute);
+        root.append(video, ima, ui);
+
+        // In fullscreen (e.g. auto-played next episode) only the fullscreen element is visible.
+        (document.fullscreenElement || document.webkitFullscreenElement || document.body).appendChild(root);
+
+        return {
+            root: root,
+            video: video,
+            imaContainer: ima,
+            spinner: spinner,
+            badge: badge,
+            learn: learn,
+            optOut: optOut,
+            skip: skip,
+            unmute: unmute,
+            show: function (node, visible) { node.classList.toggle('prerollads-hidden', !visible); },
+            destroy: function () {
+                try {
+                    video.pause();
+                    video.removeAttribute('src');
+                    video.load();
+                } catch (e) { /* ignore */ }
+
+                root.remove();
             }
         };
+    }
+
+    // ---------------------------------------------------------------- VAST engine (vast-client, self-hosted)
+
+    var vastLibPromise = null;
+
+    function loadVastLib() {
+        if (!vastLibPromise) {
+            if (!SCRIPT_BASE) {
+                return Promise.reject(new Error('script base unknown'));
+            }
+
+            vastLibPromise = import(SCRIPT_BASE + 'VastClient').catch(function (e) {
+                vastLibPromise = null;
+                throw e;
+            });
+        }
+
+        return vastLibPromise;
+    }
+
+    function pickLinearAd(response, video) {
+        var target = Math.min(1080, (window.innerHeight || 720) * (window.devicePixelRatio || 1));
+        var ads = (response && response.ads) || [];
+        for (var i = 0; i < ads.length; i++) {
+            var creatives = ads[i].creatives || [];
+            for (var j = 0; j < creatives.length; j++) {
+                var creative = creatives[j];
+                if (creative.type !== 'linear') {
+                    continue;
+                }
+
+                var files = (creative.mediaFiles || []).filter(function (f) {
+                    // No VPAID/JS creatives, no adaptive streams: progressive files the browser can play.
+                    return f.fileURL && !f.apiFramework && f.deliveryType !== 'streaming'
+                        && /^video\//.test(f.mimeType || '') && video.canPlayType(f.mimeType) !== '';
+                });
+                if (!files.length) {
+                    continue;
+                }
+
+                files.sort(function (a, b) {
+                    return Math.abs((a.height || target) - target) - Math.abs((b.height || target) - target);
+                });
+                return { ad: ads[i], creative: creative, mediaFile: files[0] };
+            }
+        }
+
+        return null;
+    }
+
+    function VastEngine(ctx, tag) {
+        this.ctx = ctx;
+        this.tag = tag;
+        this.listeners = new AbortController();
+        this.tracker = null;
+        this.started = false;
+        this.watchdog = null;
+    }
+
+    VastEngine.prototype.start = function () {
+        var self = this;
+        var ctx = self.ctx;
+        var ui = ctx.ui;
+        var video = ui.video;
+        var on = function (target, type, fn) { target.addEventListener(type, fn, { signal: self.listeners.signal }); };
+
+        return loadVastLib().then(function (lib) {
+            var client = new lib.VASTClient();
+            var remaining = Math.max(1000, ctx.deadline - Date.now());
+            return client.get(self.tag.Url, { timeout: remaining, wrapperLimit: 5, resolveAll: true }).then(function (response) {
+                var pick = pickLinearAd(response, video);
+                if (!pick) {
+                    try {
+                        // VAST error 303: no ad / no playable media.
+                        client.getParser().trackVastError(response.errorURLTemplates || [], { ERRORCODE: 303 });
+                    } catch (e) { /* ignore */ }
+
+                    return 'nofill';
+                }
+
+                var tracker = new lib.VASTTracker(client, pick.ad, pick.creative);
+                self.tracker = tracker;
+                var skipDelay = typeof pick.creative.skipDelay === 'number' ? pick.creative.skipDelay : null;
+                var clickThrough = pick.creative.videoClickThroughURLTemplate;
+
+                return new Promise(function (resolve) {
+                    var lastProgressAt = Date.now();
+
+                    tracker.on('clickthrough', function (url) {
+                        try {
+                            video.pause();
+                            window.open(url, '_blank', 'noopener');
+                        } catch (e) { /* ignore */ }
+                    });
+
+                    on(video, 'loadedmetadata', function () { tracker.setDuration(video.duration); });
+                    on(video, 'playing', function () {
+                        tracker.setPaused(false);
+                        if (!self.started) {
+                            self.started = true;
+                            tracker.trackImpression();
+                            ctx.onStarted();
+                            ui.badge.textContent = t('ad') + ' · ' + formatTime(video.duration - video.currentTime);
+                            ui.show(ui.badge, true);
+                            ui.show(ui.learn, !!clickThrough);
+                        }
+                    });
+                    on(video, 'pause', function () {
+                        if (!video.ended) {
+                            tracker.setPaused(true);
+                        }
+                    });
+                    on(video, 'timeupdate', function () {
+                        lastProgressAt = Date.now();
+                        tracker.setProgress(video.currentTime);
+                        var left = (video.duration || 0) - video.currentTime;
+                        ui.badge.textContent = t('ad') + ' · ' + formatTime(left);
+                        if (skipDelay !== null) {
+                            ui.show(ui.skip, true);
+                            var wait = skipDelay - video.currentTime;
+                            ui.skip.disabled = wait > 0;
+                            ui.skip.textContent = wait > 0 ? t('skipIn', Math.ceil(wait)) : t('skip') + ' ›';
+                        }
+                    });
+                    on(video, 'volumechange', function () { tracker.setMuted(video.muted); });
+                    on(video, 'ended', function () {
+                        tracker.complete();
+                        resolve('complete');
+                    });
+                    on(video, 'error', function () {
+                        tracker.error({ ERRORCODE: self.started ? 405 : 401 });
+                        resolve('error');
+                    });
+                    on(video, 'click', function () {
+                        if (self.started && clickThrough) {
+                            tracker.click();
+                        }
+                    });
+                    on(ui.learn, 'click', function () { tracker.click(); });
+                    on(ui.skip, 'click', function () {
+                        if (!ui.skip.disabled) {
+                            tracker.skip();
+                            resolve('skip');
+                        }
+                    });
+                    on(ui.unmute, 'click', function () {
+                        video.muted = false;
+                        ui.show(ui.unmute, false);
+                    });
+
+                    // A stalled ad must not hold the media hostage.
+                    self.watchdog = setInterval(function () {
+                        if (self.started && !video.paused && Date.now() - lastProgressAt > STALL_TIMEOUT_MS) {
+                            resolve('error');
+                        }
+                    }, 1000);
+
+                    video.src = pick.mediaFile.fileURL;
+                    video.play().catch(function (err) {
+                        if (err && err.name === 'NotAllowedError') {
+                            // Autoplay with sound blocked: play muted and offer to unmute.
+                            video.muted = true;
+                            ui.show(ui.unmute, true);
+                            video.play().catch(function () { resolve('error'); });
+                        } else {
+                            resolve('error');
+                        }
+                    });
+                });
+            });
+        });
+    };
+
+    VastEngine.prototype.destroy = function (reason) {
+        try {
+            if (this.tracker && this.started && (reason === 'optout' || reason === 'abort')) {
+                this.tracker.close();
+            }
+        } catch (e) { /* ignore */ }
+
+        clearInterval(this.watchdog);
+        this.listeners.abort();
+        try {
+            this.ctx.ui.video.pause();
+            this.ctx.ui.video.removeAttribute('src');
+            this.ctx.ui.video.muted = false;
+        } catch (e) { /* ignore */ }
+
+        ['badge', 'learn', 'skip', 'unmute'].forEach(function (k) { this.ctx.ui.show(this.ctx.ui[k], false); }, this);
+    };
+
+    // ---------------------------------------------------------------- Google IMA engine (optional)
+
+    var imaPromise = null;
+
+    function loadIma(timeoutMs) {
+        if (window.google && window.google.ima) {
+            return Promise.resolve(window.google.ima);
+        }
+
+        if (!imaPromise) {
+            imaPromise = new Promise(function (resolve, reject) {
+                var script = document.createElement('script');
+                script.src = IMA_SDK_URL;
+                script.async = true;
+                script.onload = function () {
+                    if (window.google && window.google.ima) {
+                        resolve(window.google.ima);
+                    } else {
+                        reject(new Error('IMA SDK loaded without google.ima'));
+                    }
+                };
+                script.onerror = function () { reject(new Error('IMA SDK blocked or unreachable')); };
+                document.head.appendChild(script);
+            }).catch(function (e) {
+                imaPromise = null;
+                throw e;
+            });
+        }
+
+        return withTimeout(imaPromise, timeoutMs);
+    }
+
+    function ImaEngine(ctx, tag) {
+        this.ctx = ctx;
+        this.tag = tag;
+        this.started = false;
+        this.adsManager = null;
+        this.adsLoader = null;
+        this.displayContainer = null;
+        this.onResize = null;
+    }
+
+    ImaEngine.prototype.start = function () {
+        var self = this;
+        var ctx = self.ctx;
+        var ui = ctx.ui;
+
+        return loadIma(Math.max(500, ctx.deadline - Date.now())).then(function (ima) {
+            ui.root.classList.add('prerollads-ima-mode');
+            ui.show(ui.imaContainer, true);
+            try {
+                ima.settings.setLocale(lang().split('-')[0]);
+            } catch (e) { /* ignore */ }
+
+            var w = function () { return ui.root.clientWidth || window.innerWidth; };
+            var h = function () { return ui.root.clientHeight || window.innerHeight; };
+
+            self.displayContainer = new ima.AdDisplayContainer(ui.imaContainer, ui.video);
+            self.displayContainer.initialize();
+            self.adsLoader = new ima.AdsLoader(self.displayContainer);
+
+            return new Promise(function (resolve) {
+                var completed = false;
+
+                var onError = function (ev) {
+                    var code = 0;
+                    try {
+                        code = ev.getError().getErrorCode();
+                    } catch (e) { /* ignore */ }
+
+                    log('IMA error', code);
+                    // 1009: empty VAST response; 303: no ads after wrappers.
+                    resolve(!self.started && (code === 1009 || code === 303) ? 'nofill' : 'error');
+                };
+
+                self.adsLoader.addEventListener(ima.AdErrorEvent.Type.AD_ERROR, onError, false);
+                self.adsLoader.addEventListener(ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, function (loaded) {
+                    var settings = new ima.AdsRenderingSettings();
+                    settings.restoreCustomPlaybackStateOnAdBreakComplete = false;
+                    settings.loadVideoTimeout = Math.max(1000, ctx.deadline - Date.now());
+                    var mgr = loaded.getAdsManager({ currentTime: 0, duration: 0 }, settings);
+                    self.adsManager = mgr;
+
+                    mgr.addEventListener(ima.AdErrorEvent.Type.AD_ERROR, onError, false);
+                    mgr.addEventListener(ima.AdEvent.Type.STARTED, function (ev) {
+                        var ad = ev.getAd();
+                        if (ad && !ad.isLinear()) {
+                            return;
+                        }
+
+                        if (!self.started) {
+                            self.started = true;
+                            ctx.onStarted();
+                        }
+                    }, false);
+                    mgr.addEventListener(ima.AdEvent.Type.COMPLETE, function () { completed = true; }, false);
+                    mgr.addEventListener(ima.AdEvent.Type.SKIPPED, function () { resolve('skip'); }, false);
+                    var done = function () { resolve(self.started ? 'complete' : (completed ? 'complete' : 'nofill')); };
+                    mgr.addEventListener(ima.AdEvent.Type.ALL_ADS_COMPLETED, done, false);
+                    mgr.addEventListener(ima.AdEvent.Type.CONTENT_RESUME_REQUESTED, done, false);
+
+                    self.onResize = function () {
+                        try {
+                            mgr.resize(w(), h(), ima.ViewMode.FULLSCREEN);
+                        } catch (e) { /* ignore */ }
+                    };
+                    window.addEventListener('resize', self.onResize);
+
+                    try {
+                        mgr.init(w(), h(), ima.ViewMode.FULLSCREEN);
+                        mgr.start();
+                    } catch (e) {
+                        resolve('error');
+                    }
+                }, false);
+
+                var request = new ima.AdsRequest();
+                request.adTagUrl = self.tag.Url;
+                request.linearAdSlotWidth = w();
+                request.linearAdSlotHeight = h();
+                request.nonLinearAdSlotWidth = w();
+                request.nonLinearAdSlotHeight = Math.floor(h() / 3);
+                request.vastLoadTimeout = Math.max(1000, ctx.deadline - Date.now());
+                request.setAdWillAutoPlay(true);
+                request.setAdWillPlayMuted(false);
+                self.adsLoader.requestAds(request);
+            });
+        });
+    };
+
+    ImaEngine.prototype.destroy = function () {
+        if (this.onResize) {
+            window.removeEventListener('resize', this.onResize);
+        }
+
+        [this.adsManager, this.adsLoader, this.displayContainer].forEach(function (o) {
+            try {
+                if (o) {
+                    o.destroy();
+                }
+            } catch (e) { /* ignore */ }
+        });
+
+        var ui = this.ctx.ui;
+        ui.imaContainer.innerHTML = '';
+        ui.show(ui.imaContainer, false);
+        ui.root.classList.remove('prerollads-ima-mode');
+    };
+
+    // ---------------------------------------------------------------- ad session (waterfall)
+
+    function runAdSession(deps, apiClient, decision, startedAt) {
+        var ui = createOverlay();
+        var deadline = startedAt + Math.max(1, decision.TimeoutSeconds || 8) * 1000;
+        var finished = false;
+        var abortCurrent = null;
+        var engine = null;
+        var adStarted = false;
+        var hardCapTimer = null;
+        var startTimer = null;
+
+        try {
+            deps.loading.hide();
+        } catch (e) { /* ignore */ }
+
+        // Abort the running attempt with a reason; resolves the race in runTag().
+        function abort(reason) {
+            if (abortCurrent) {
+                abortCurrent(reason);
+            }
+        }
+
+        var optOutPromise = new Promise(function (resolve) {
+            ui.optOut.addEventListener('click', function () {
+                if (finished) {
+                    return;
+                }
+
+                postJson(apiClient, 'PrerollAds/Preference', { AdsEnabled: false }).catch(function (e) { log('opt-out save failed', e); });
+                reportEvent(apiClient, 'OptOut', null);
+                try {
+                    deps.toast(t('optedOutToast'));
+                } catch (e) { /* ignore */ }
+
+                resolve('optout');
+                abort('optout');
+            });
+        });
+
+        function runTag(tag) {
+            var ctx = {
+                ui: ui,
+                deadline: deadline,
+                onStarted: function () {
+                    adStarted = true;
+                    clearTimeout(startTimer);
+                    ui.show(ui.spinner, false);
+                    reportEvent(apiClient, 'Impression', tag.Id);
+                    hardCapTimer = setTimeout(function () { abort('error'); }, MAX_AD_PLAYTIME_MS);
+                }
+            };
+            engine = tag.Engine === 'Ima' ? new ImaEngine(ctx, tag) : new VastEngine(ctx, tag);
+
+            var aborted = new Promise(function (resolve) { abortCurrent = resolve; });
+            var run;
+            try {
+                run = engine.start();
+            } catch (e) {
+                run = Promise.resolve('error');
+            }
+
+            return Promise.race([run.catch(function (e) { log('tag failed', tag.Name, e); return 'error'; }), aborted])
+                .then(function (outcome) {
+                    try {
+                        engine.destroy(outcome);
+                    } catch (e) { /* ignore */ }
+
+                    engine = null;
+                    abortCurrent = null;
+                    clearTimeout(hardCapTimer);
+                    return outcome;
+                });
+        }
+
+        // No ad started before the deadline: give up and play the media.
+        startTimer = setTimeout(function () {
+            if (!adStarted) {
+                abort('timeout');
+            }
+        }, Math.max(0, deadline - Date.now()));
+
+        var tags = decision.Tags || [];
+        var chain = tags.reduce(function (previous, tag) {
+            return previous.then(function (state) {
+                if (state.done) {
+                    return state;
+                }
+
+                if (Date.now() >= deadline) {
+                    return { done: true, outcome: 'timeout', tag: tag };
+                }
+
+                return runTag(tag).then(function (outcome) {
+                    log('tag', tag.Name, '->', outcome);
+                    if (outcome === 'error' || outcome === 'nofill') {
+                        reportEvent(apiClient, 'Error', tag.Id);
+                        // Once an ad was shown, do not chain another one.
+                        return { done: adStarted, outcome: outcome, tag: tag };
+                    }
+
+                    return { done: true, outcome: outcome, tag: tag };
+                });
+            });
+        }, Promise.resolve({ done: false }));
+
+        return Promise.race([chain, optOutPromise.then(function () { return { done: true, outcome: 'optout' }; })])
+            .then(function (state) {
+                if (state.outcome === 'complete') {
+                    reportEvent(apiClient, 'Complete', state.tag && state.tag.Id);
+                } else if (state.outcome === 'skip') {
+                    reportEvent(apiClient, 'Skip', state.tag && state.tag.Id);
+                } else if (state.outcome === 'timeout') {
+                    reportEvent(apiClient, 'Timeout', state.tag && state.tag.Id);
+                }
+            })
+            .finally(function () {
+                finished = true;
+                abort('abort');
+                clearTimeout(startTimer);
+                clearTimeout(hardCapTimer);
+                ui.destroy();
+            });
+    }
+
+    function runPreroll(deps, options) {
+        // Consume the flag first so it never leaks to the next (auto-played) item.
+        var userInitiated = consumeUserPlayFlag();
+        var item = options && options.item;
+        if (!item || item.MediaType !== 'Video' || (item.Type !== 'Movie' && item.Type !== 'Episode')) {
+            return Promise.resolve();
+        }
+
+        var apiClient = getApiClient(deps, item.ServerId);
+        if (!apiClient || !apiClient.getCurrentUserId || !apiClient.getCurrentUserId()) {
+            return Promise.resolve();
+        }
+
+        var startedAt = Date.now();
+        var url = apiClient.getUrl('PrerollAds/Decision', { itemId: item.Id, userInitiated: userInitiated });
+        return withTimeout(apiClient.getJSON(url), DECISION_TIMEOUT_MS).then(function (decision) {
+            log('decision', decision && decision.Reason);
+            if (!decision || !decision.ShowAd || !decision.Tags || !decision.Tags.length) {
+                return undefined;
+            }
+
+            return runAdSession(deps, apiClient, decision, startedAt).then(function () {
+                if (options.fullscreen) {
+                    try {
+                        deps.loading.show();
+                    } catch (e) { /* ignore */ }
+                }
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- user preferences section
+
+    function currentPageUserId() {
+        var query = (window.location.hash.split('?')[1] || window.location.search.slice(1));
+        return new URLSearchParams(query).get('userId');
+    }
+
+    function buildPreferenceSection(apiClient, deps, pref) {
+        var section = el('div', 'verticalSection verticalSection-extrabottompadding');
+        section.setAttribute('data-prerollads-section', '');
+
+        var title = el('h2', 'sectionTitle headerUsername', t('sectionTitle'));
+        title.style.paddingLeft = '0.25em';
+
+        var container = el('div', 'checkboxContainer checkboxContainer-withDescription');
+        container.style.paddingLeft = '0.25em';
+        var label = document.createElement('label');
+        var input = document.createElement('input', { is: 'emby-checkbox' });
+        input.type = 'checkbox';
+        input.setAttribute('is', 'emby-checkbox');
+        input.checked = !!pref.AdsEnabled && !pref.IsExempt;
+        input.disabled = !!pref.IsExempt;
+        label.append(input, el('span', null, t('toggleLabel')));
+        var help = el('div', 'fieldDescription checkboxFieldDescription', pref.IsExempt ? t('exempt') : t('toggleHelp'));
+        container.append(label, help);
+        section.append(title, container);
+
+        input.addEventListener('change', function () {
+            var wanted = input.checked;
+            input.disabled = true;
+            postJson(apiClient, 'PrerollAds/Preference', { AdsEnabled: wanted })
+                .catch(function () {
+                    input.checked = !wanted;
+                    try {
+                        deps.toast(t('saveError'));
+                    } catch (e) { /* ignore */ }
+                })
+                .finally(function () { input.disabled = false; });
+        });
+
+        return section;
+    }
+
+    function watchPreferencesPage(deps) {
+        var pending = false;
+
+        function check() {
+            pending = false;
+            var content = document.querySelector('#myPreferencesMenuPage .readOnlyContent');
+            if (!content || content.hasAttribute('data-prerollads-processed')) {
+                return;
+            }
+
+            content.setAttribute('data-prerollads-processed', '');
+            var apiClient = getApiClient(deps, null);
+            var me = apiClient && apiClient.getCurrentUserId && apiClient.getCurrentUserId();
+            var pageUser = currentPageUserId();
+            // Only on the signed-in user's own settings (an admin viewing someone else's page gets nothing).
+            if (!me || (pageUser && pageUser.replace(/-/g, '').toLowerCase() !== me.replace(/-/g, '').toLowerCase())) {
+                return;
+            }
+
+            apiClient.getJSON(apiClient.getUrl('PrerollAds/Preference')).then(function (pref) {
+                if (!pref || !pref.PluginEnabled || !content.isConnected) {
+                    return;
+                }
+
+                var section = buildPreferenceSection(apiClient, deps, pref);
+                var before = content.querySelector('.adminSection') || content.querySelector('.userSection');
+                content.insertBefore(section, before);
+            }).catch(function (e) { log('preference load failed', e); });
+        }
+
+        new MutationObserver(function () {
+            if (!pending) {
+                pending = true;
+                requestAnimationFrame(check);
+            }
+        }).observe(document.body, { childList: true, subtree: true });
+        check();
+    }
+
+    // ---------------------------------------------------------------- jellyfin-web plugin
+
+    class PrerollAdsPlugin {
+        constructor(deps) {
+            this.name = 'Pre-roll Ads';
+            this.id = 'prerollads';
+            this.type = 'preplayintercept';
+            this.priority = 0;
+            // Run after built-in interceptors (e.g. play access validation) so we never show an ad for a denied playback.
+            this.order = 100;
+            this.deps = deps || {};
+
+            try {
+                wrapPlay(this.deps.playbackManager);
+            } catch (e) {
+                log('could not wrap playbackManager.play', e);
+            }
+
+            var deps2 = this.deps;
+            var startWatcher = function () {
+                try {
+                    watchPreferencesPage(deps2);
+                } catch (e) {
+                    log('preferences watcher failed', e);
+                }
+            };
+            if (document.body) {
+                startWatcher();
+            } else {
+                document.addEventListener('DOMContentLoaded', startWatcher);
+            }
+        }
+
+        intercept(options) {
+            var self = this;
+            // Never reject: a rejection cancels playback in jellyfin-web.
+            return new Promise(function (resolve) {
+                try {
+                    runPreroll(self.deps, options).then(function () { resolve(); }, function (e) {
+                        log('pre-roll skipped:', e && e.message ? e.message : e);
+                        resolve();
+                    });
+                } catch (e) {
+                    log('pre-roll crashed:', e);
+                    resolve();
+                }
+            });
+        }
+    }
+
+    window.PrerollAdsPlugin = function () {
+        return Promise.resolve(PrerollAdsPlugin);
     };
 })();
