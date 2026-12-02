@@ -27,7 +27,7 @@ public class WebTransformationsTests
 
     [Fact]
     public void IndexHtml_UsesRelativeUrlForBaseUrlSupport() =>
-        Assert.Contains("src=\"../PrerollAds/ClientScript\"", WebTransformations.ScriptTag, StringComparison.Ordinal);
+        Assert.Contains("src=\"../PrerollAds/ClientScript?v=" + WebTransformations.Version + "\"", WebTransformations.ScriptTag, StringComparison.Ordinal);
 
     [Fact]
     public void ConfigJson_AddsWindowPlugin_KeepsOthers()

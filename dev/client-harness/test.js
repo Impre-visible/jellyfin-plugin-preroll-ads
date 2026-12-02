@@ -18,7 +18,8 @@ function check(name, cond, info) { console.log((cond ? 'PASS ' : 'FAIL ') + name
     await route.fulfill({ response: res });
   });
   await page.goto(BASE + '/web/index.html');
-  const tracks = async () => (await (await fetch(BASE + '/tracklog')).json());
+  // Pixels are fire-and-forget requests: give the last one a moment to land.
+  const tracks = async () => { await new Promise(r => setTimeout(r, 400)); return (await (await fetch(BASE + '/tracklog')).json()); };
   const reset = (d, extra = '') => page.evaluate(([d, extra]) => { window.__decision = d; window.__events = []; window.__posts = []; window.__toasts = []; window.__decisionDelay = 0; eval(extra); }, [d, extra]);
   const overlayCount = () => page.locator('.prerollads-overlay').count();
 
@@ -160,6 +161,28 @@ function check(name, cond, info) { console.log((cond ? 'PASS ' : 'FAIL ') + name
   check('Resume hides itself and plays', await page.waitForSelector('.prerollads-resume.prerollads-hidden', { state: 'attached', timeout: 2000 }).then(() => true, () => false));
   r = await p;
   check('resumed ad completes', r.events.join() === 'Impression,Complete', r);
+
+  // 14b. Paused while the tab was hidden: resumes by itself when the tab is visible again; no PiP
+  await reset(decision([tag('local', BASE + '/static/vast.xml')]));
+  p = page.evaluate(i => window.__intercept(i), movie);
+  await page.waitForSelector('.prerollads-badge:not(.prerollads-hidden)');
+  const tabBack = await page.evaluate(async () => {
+    const v = document.querySelector('prerollads-overlay').shadowRoot.querySelector('video');
+    const pip = v.disablePictureInPicture;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    v.pause();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise(r => setTimeout(r, 300));
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise(r => setTimeout(r, 500));
+    delete document.hidden;
+    return { pip, paused: v.paused };
+  });
+  check('ad cannot go picture-in-picture', tabBack.pip === true, tabBack);
+  check('ad resumes when the tab is visible again', tabBack.paused === false, tabBack);
+  r = await p;
+  check('ad completes after tab switch', r.events.join() === 'Impression,Complete', r);
 
   // 15. Leaving the page during the ad cancels playback and removes the overlay
   await reset(decision([tag('local', BASE + '/static/vast.xml')]));

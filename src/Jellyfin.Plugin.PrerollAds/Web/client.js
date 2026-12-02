@@ -9,6 +9,8 @@
     'use strict';
 
     var LOG = '[PrerollAds]';
+    // Replaced by the server with the plugin version (also used to bust the vast-client cache).
+    var VERSION = '__PREROLLADS_VERSION__';
     var OVERLAY_Z = 2147483000;
     var DECISION_TIMEOUT_MS = 3000;
     var STALL_TIMEOUT_MS = 10000;
@@ -223,6 +225,11 @@
         video.setAttribute('playsinline', '');
         video.setAttribute('webkit-playsinline', '');
         video.preload = 'auto';
+        // No picture-in-picture (Chromium can auto-open it on tab switch and leave the video paused on return)
+        // and no casting of the ad.
+        video.disablePictureInPicture = true;
+        video.setAttribute('disablepictureinpicture', '');
+        video.disableRemotePlayback = true;
 
         var ima = el('div', 'prerollads-ima prerollads-hidden');
         var ui = el('div', 'prerollads-ui');
@@ -279,7 +286,7 @@
                 return Promise.reject(new Error('script base unknown'));
             }
 
-            vastLibPromise = import(SCRIPT_BASE + 'VastClient').catch(function (e) {
+            vastLibPromise = import(SCRIPT_BASE + 'VastClient?v=' + encodeURIComponent(VERSION)).catch(function (e) {
                 vastLibPromise = null;
                 throw e;
             });
@@ -442,7 +449,20 @@
                             self.reason = 'Stall';
                             resolve('error');
                         }
-                    }, 1000);
+
+                        // Whatever paused the ad (tab switch, OS media keys, browser, another script), and even if
+                        // no pause event fired: while it is paused, offer to resume.
+                        if (self.started && !video.ended) {
+                            ui.show(ui.resume, video.paused);
+                        }
+                    }, 500);
+
+                    // Back on the tab with the ad paused: resume by itself.
+                    on(document, 'visibilitychange', function () {
+                        if (!document.hidden && self.started && video.paused && !video.ended) {
+                            video.play().catch(function () { ui.show(ui.resume, true); });
+                        }
+                    });
 
                     video.src = pick.mediaFile.fileURL;
                     video.play().catch(function (err) {
@@ -942,6 +962,9 @@
             this.order = 100;
             this.deps = deps || {};
             globalizeRef = this.deps.globalize || null;
+            try {
+                console.info(LOG, 'client', VERSION, 'loaded');
+            } catch (e) { /* ignore */ }
 
             try {
                 wrapPlay(this.deps.playbackManager);
