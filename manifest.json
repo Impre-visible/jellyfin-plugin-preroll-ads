@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "2026.12.2.4",
+        "changelog": "See https://github.com/Impre-visible/jellyfin-plugin-preroll-ads/releases/tag/v2026.12.2.4",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/Impre-visible/jellyfin-plugin-preroll-ads/releases/download/v2026.12.2.4/pre-roll-ads_2026.12.2.4.zip",
+        "checksum": "8a0e48b825940993239f85be00fef4f0",
+        "timestamp": "2026-12-02T18:43:56Z"
+      },
+      {
         "version": "2026.12.2.3",
         "changelog": "See https://github.com/Impre-visible/jellyfin-plugin-preroll-ads/releases/tag/v2026.12.2.3",
         "targetAbi": "12.0.0.0",
