@@ -140,6 +140,20 @@ async function bootstrap() {
   check('movie plays after the ad', moviePlaying);
   if (moviePlaying) await page.screenshot({ path: 'e2e-movie.png' });
 
+  // Leave the page during the ad: overlay gone, playback cancelled (nothing left playing or paused).
+  await page.goto(BASE + `/web/index.html#/details?id=${movie.Id}&serverId=${movie.ServerId}`);
+  await page.waitForTimeout(1500);
+  await page.locator('.btnPlay:visible, .btnResume:visible').first().click();
+  await page.waitForSelector('.prerollads-overlay', { timeout: 10000 });
+  await page.waitForTimeout(2500);
+  await page.goto(BASE + '/web/index.html#/home');
+  await page.waitForTimeout(3000);
+  const leftState = await page.evaluate(() => ({
+    overlay: !!document.querySelector('prerollads-overlay'),
+    playing: [...document.querySelectorAll('video.htmlvideoplayer')].some(v => !v.paused),
+  }));
+  check('leaving during the ad: overlay removed, nothing playing', !leftState.overlay && !leftState.playing, leftState);
+
   // Stop playback, play again and use the opt-out button.
   await page.goto(BASE + `/web/index.html#/details?id=${movie.Id}&serverId=${movie.ServerId}`);
   await page.waitForTimeout(1500);

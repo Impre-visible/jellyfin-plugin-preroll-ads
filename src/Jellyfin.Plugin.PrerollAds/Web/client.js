@@ -35,6 +35,7 @@
             skipIn: 'Skip in {0}',
             learnMore: 'Learn more',
             unmute: 'Unmute',
+            resume: 'Resume',
             optedOutToast: 'Ads turned off. You can turn them back on in your settings.',
             sectionTitle: 'Ads',
             toggleLabel: 'Show ads before movies and episodes',
@@ -49,6 +50,7 @@
             skipIn: 'Passer dans {0}',
             learnMore: 'En savoir plus',
             unmute: 'Activer le son',
+            resume: 'Reprendre',
             optedOutToast: 'Publicités désactivées. Vous pouvez les réactiver dans vos paramètres.',
             sectionTitle: 'Publicités',
             toggleLabel: 'Afficher des publicités avant les films et les épisodes',
@@ -150,9 +152,10 @@
     // ---------------------------------------------------------------- styles & overlay
 
     var CSS = [
-        '.prerollads-overlay{position:fixed;inset:0;z-index:' + OVERLAY_Z + ';background:#000;color:#fff;font-family:inherit;}',
-        '.prerollads-video,.prerollads-ima{position:absolute;inset:0;width:100%;height:100%;}',
-        '.prerollads-video{object-fit:contain;background:#000;}',
+        ':host{all:initial;}',
+        '.prerollads-overlay{position:absolute;inset:0;background:#000;color:#fff;font:16px/1.3 "Noto Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;}',
+        '.prerollads-video,.prerollads-ima{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;max-width:none;max-height:none;transform:none;}',
+        '.prerollads-video{object-fit:contain;object-position:center;background:#000;}',
         '.prerollads-ima{z-index:1;}',
         '.prerollads-ui{position:absolute;inset:0;z-index:2;pointer-events:none;}',
         '.prerollads-ui button,.prerollads-ui a{pointer-events:auto;}',
@@ -163,23 +166,13 @@
         '.prerollads-optout{position:absolute;left:1em;bottom:1.2em;font-size:.85em;opacity:.85;}',
         '.prerollads-skip{position:absolute;right:1em;bottom:1.2em;}',
         '.prerollads-unmute{position:absolute;left:50%;bottom:1.2em;transform:translateX(-50%);}',
+        '.prerollads-resume{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:1.3em;padding:.7em 1.4em;background:rgba(0,0,0,.75);}',
         '.prerollads-spinner{position:absolute;top:50%;left:50%;width:3em;height:3em;margin:-1.5em;border:.3em solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:prerollads-spin 1s linear infinite;}',
         '@keyframes prerollads-spin{to{transform:rotate(360deg);}}',
         '.prerollads-hidden{display:none !important;}',
         '.prerollads-ima-mode .prerollads-badge,.prerollads-ima-mode .prerollads-skip,.prerollads-ima-mode .prerollads-learn{display:none !important;}',
         '.prerollads-ima-mode .prerollads-optout{bottom:4.5em;}'
     ].join('\n');
-
-    function ensureStyles() {
-        if (document.getElementById('prerollads-style')) {
-            return;
-        }
-
-        var style = document.createElement('style');
-        style.id = 'prerollads-style';
-        style.textContent = CSS;
-        document.head.appendChild(style);
-    }
 
     function el(tag, className, text) {
         var node = document.createElement(tag);
@@ -194,8 +187,21 @@
         return node;
     }
 
+    // The overlay lives in a shadow root: page CSS (themes, other plugins) cannot restyle it, and other
+    // scripts' document.querySelector('video') cannot find, pause or resize the ad video.
+    var HOST_STYLE = 'position:fixed !important;inset:0 !important;top:0 !important;left:0 !important;'
+        + 'width:100vw !important;height:100vh !important;margin:0 !important;padding:0 !important;border:0 !important;'
+        + 'transform:none !important;display:block !important;visibility:visible !important;opacity:1 !important;'
+        + 'z-index:' + OVERLAY_Z + ' !important;';
+
     function createOverlay() {
-        ensureStyles();
+        var host = document.createElement('prerollads-overlay');
+        host.setAttribute('style', HOST_STYLE);
+        var shadow = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+        var style = document.createElement('style');
+        style.textContent = CSS;
+        shadow.appendChild(style);
+
         var root = el('div', 'prerollads-overlay');
         root.setAttribute('role', 'dialog');
         root.setAttribute('aria-label', t('ad'));
@@ -213,13 +219,15 @@
         var optOut = el('button', 'prerollads-btn prerollads-optout', t('optOut'));
         var skip = el('button', 'prerollads-btn prerollads-skip prerollads-hidden');
         var unmute = el('button', 'prerollads-btn prerollads-unmute prerollads-hidden', t('unmute'));
-        [learn, optOut, skip, unmute].forEach(function (b) { b.type = 'button'; });
+        var resume = el('button', 'prerollads-btn prerollads-resume prerollads-hidden', '\u25B6 ' + t('resume'));
+        [learn, optOut, skip, unmute, resume].forEach(function (b) { b.type = 'button'; });
 
-        ui.append(spinner, badge, learn, optOut, skip, unmute);
+        ui.append(spinner, badge, learn, optOut, skip, unmute, resume);
         root.append(video, ima, ui);
+        shadow.appendChild(root);
 
         // In fullscreen (e.g. auto-played next episode) only the fullscreen element is visible.
-        (document.fullscreenElement || document.webkitFullscreenElement || document.body).appendChild(root);
+        (document.fullscreenElement || document.webkitFullscreenElement || document.body).appendChild(host);
 
         return {
             root: root,
@@ -231,6 +239,7 @@
             optOut: optOut,
             skip: skip,
             unmute: unmute,
+            resume: resume,
             show: function (node, visible) { node.classList.toggle('prerollads-hidden', !visible); },
             destroy: function () {
                 try {
@@ -239,7 +248,7 @@
                     video.load();
                 } catch (e) { /* ignore */ }
 
-                root.remove();
+                host.remove();
             }
         };
     }
@@ -360,7 +369,16 @@
                     on(video, 'pause', function () {
                         if (!video.ended) {
                             tracker.setPaused(true);
+                            // Paused (by the browser, the OS media keys or another script): let the user resume.
+                            ui.show(ui.resume, self.started);
                         }
+                    });
+                    on(video, 'play', function () { ui.show(ui.resume, false); });
+                    on(ui.resume, 'click', function () {
+                        video.play().catch(function () {
+                            video.muted = true;
+                            video.play().catch(function () { /* the watchdog / hard cap will end it */ });
+                        });
                     });
                     on(video, 'timeupdate', function () {
                         lastProgressAt = Date.now();
@@ -446,7 +464,7 @@
             this.ctx.ui.video.muted = false;
         } catch (e) { /* ignore */ }
 
-        ['badge', 'learn', 'skip', 'unmute'].forEach(function (k) { this.ctx.ui.show(this.ctx.ui[k], false); }, this);
+        ['badge', 'learn', 'skip', 'unmute', 'resume'].forEach(function (k) { this.ctx.ui.show(this.ctx.ui[k], false); }, this);
     };
 
     // ---------------------------------------------------------------- Google IMA engine (optional)
@@ -649,6 +667,20 @@
             });
         });
 
+        // Leaving the page during the ad: stop it and cancel the playback the user walked away from,
+        // instead of leaving a paused overlay behind.
+        var onNavigate = null;
+        var navigatePromise = new Promise(function (resolve) {
+            onNavigate = function () {
+                if (!finished) {
+                    resolve('navigate');
+                    abort('navigate');
+                }
+            };
+            window.addEventListener('hashchange', onNavigate);
+            window.addEventListener('popstate', onNavigate);
+        });
+
         function runTag(tag) {
             var ctx = {
                 ui: ui,
@@ -730,7 +762,11 @@
             });
         }, Promise.resolve({ done: false }));
 
-        return Promise.race([chain, optOutPromise.then(function () { return { done: true, outcome: 'optout' }; })])
+        return Promise.race([
+            chain,
+            optOutPromise.then(function () { return { done: true, outcome: 'optout' }; }),
+            navigatePromise.then(function () { return { done: true, outcome: 'navigate' }; })
+        ])
             .then(function (state) {
                 if (state.outcome === 'complete') {
                     reportEvent(apiClient, 'Complete', state.tag && state.tag.Id);
@@ -739,9 +775,13 @@
                 } else if (state.outcome === 'timeout') {
                     reportEvent(apiClient, 'Timeout', state.tag && state.tag.Id);
                 }
+
+                return state.outcome;
             })
             .finally(function () {
                 finished = true;
+                window.removeEventListener('hashchange', onNavigate);
+                window.removeEventListener('popstate', onNavigate);
                 abort('abort');
                 clearTimeout(startTimer);
                 clearTimeout(hardCapTimer);
@@ -770,7 +810,12 @@
                 return undefined;
             }
 
-            return runAdSession(deps, apiClient, decision, startedAt).then(function () {
+            return runAdSession(deps, apiClient, decision, startedAt).then(function (outcome) {
+                if (outcome === 'navigate') {
+                    // The user left the page during the ad: cancel this playback.
+                    return 'cancel';
+                }
+
                 if (options.fullscreen) {
                     try {
                         deps.loading.show();
@@ -898,10 +943,21 @@
 
         intercept(options) {
             var self = this;
-            // Never reject: a rejection cancels playback in jellyfin-web.
-            return new Promise(function (resolve) {
+            // A rejection cancels playback in jellyfin-web: only done when the user left the page during the ad.
+            // Any failure of ours resolves, so the media plays.
+            return new Promise(function (resolve, reject) {
                 try {
-                    runPreroll(self.deps, options).then(function () { resolve(); }, function (e) {
+                    runPreroll(self.deps, options).then(function (result) {
+                        if (result === 'cancel') {
+                            try {
+                                self.deps.loading.hide();
+                            } catch (e) { /* ignore */ }
+
+                            reject(new Error('Playback cancelled: user left during the pre-roll'));
+                        } else {
+                            resolve();
+                        }
+                    }, function (e) {
                         log('pre-roll skipped:', e && e.message ? e.message : e);
                         resolve();
                     });
