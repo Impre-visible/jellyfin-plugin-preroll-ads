@@ -119,3 +119,22 @@ public class PrerollAdsControllerSecurityTests
         Assert.True(forBob.ShowAd);
     }
 }
+
+public class ClientScriptTests
+{
+    [Fact]
+    public void ClientScript_IsServedWithThePluginVersion()
+    {
+        var s = new TestServices();
+        var controller = new PrerollAdsController(s.CreateAdService(), s.Preferences, Mock.Of<IUserManager>(), new Jellyfin.Plugin.PrerollAds.Injection.InjectionState())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+
+        var result = Assert.IsType<ContentResult>(controller.GetClientScript());
+
+        Assert.DoesNotContain(PrerollAdsController.ClientVersionPlaceholder, result.Content, StringComparison.Ordinal);
+        Assert.Contains("var VERSION = '" + Jellyfin.Plugin.PrerollAds.Injection.WebTransformations.Version + "'", result.Content, StringComparison.Ordinal);
+        Assert.StartsWith("text/javascript", result.ContentType, StringComparison.Ordinal);
+    }
+}

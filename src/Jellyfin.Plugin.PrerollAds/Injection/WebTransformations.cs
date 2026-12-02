@@ -25,11 +25,15 @@ public static class WebTransformations
     /// <summary>Marker used to make the index.html transformation idempotent.</summary>
     internal const string ScriptMarker = "data-preroll-ads";
 
+    /// <summary>Plugin version, used to bust browser caches on update.</summary>
+    internal static readonly string Version = typeof(WebTransformations).Assembly.GetName().Version?.ToString() ?? "0";
+
     /// <summary>
-    /// Script tag injected in index.html. Relative to /web/ so it works with a base URL.
+    /// Gets the script tag injected in index.html. Relative to /web/ so it works with a base URL.
     /// Not deferred: it must run before the (deferred) jellyfin-web bundle loads plugins.
+    /// The version in the URL makes browsers fetch the new script after each plugin update.
     /// </summary>
-    internal const string ScriptTag = "<script " + ScriptMarker + " src=\"../PrerollAds/ClientScript\"></script>";
+    internal static string ScriptTag => "<script " + ScriptMarker + " src=\"../PrerollAds/ClientScript?v=" + Version + "\"></script>";
 
     /// <summary>
     /// Adds the client script to index.html.

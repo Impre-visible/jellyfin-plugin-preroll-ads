@@ -25,6 +25,9 @@ public class PrerollAdsController : ControllerBase
     /// <summary>Claim holding the user id in Jellyfin access tokens.</summary>
     internal const string UserIdClaim = "Jellyfin-UserId";
 
+    /// <summary>Replaced by the plugin version when serving the client script.</summary>
+    internal const string ClientVersionPlaceholder = "__PREROLLADS_VERSION__";
+
     private readonly AdService _adService;
     private readonly IUserPreferenceStore _preferences;
     private readonly IUserManager _userManager;
@@ -155,7 +158,13 @@ public class PrerollAdsController : ControllerBase
     [AllowAnonymous]
     [Produces("text/javascript")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult GetClientScript() => EmbeddedScript("Web.client.js");
+    public ActionResult GetClientScript()
+    {
+        using var reader = new StreamReader(OpenResource("Web.client.js"));
+        var script = reader.ReadToEnd().Replace(ClientVersionPlaceholder, WebTransformations.Version, StringComparison.Ordinal);
+        Response.Headers.CacheControl = "public, max-age=3600";
+        return Content(script, "text/javascript; charset=utf-8");
+    }
 
     /// <summary>
     /// The vendored vast-client ES module (MIT), loaded on demand by the client script.
@@ -185,13 +194,14 @@ public class PrerollAdsController : ControllerBase
 
     private bool TryGetUserId(out Guid userId) => TryGetUserId(User, out userId);
 
+    private static Stream OpenResource(string resource) =>
+        typeof(PrerollAdsController).Assembly.GetManifestResourceStream(typeof(Plugin).Namespace + "." + resource)
+            ?? throw new InvalidOperationException("Missing embedded resource " + resource);
+
     private FileStreamResult EmbeddedScript(string resource)
     {
-        var assembly = typeof(PrerollAdsController).Assembly;
-        var stream = assembly.GetManifestResourceStream(typeof(Plugin).Namespace + "." + resource)
-            ?? throw new InvalidOperationException("Missing embedded resource " + resource);
         Response.Headers.CacheControl = "public, max-age=3600";
-        return File(stream, "text/javascript; charset=utf-8");
+        return File(OpenResource(resource), "text/javascript; charset=utf-8");
     }
 
     private string ServerBaseUrl() => $"{Request.Scheme}://{Request.Host}{Request.PathBase}";
