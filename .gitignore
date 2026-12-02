@@ -9,3 +9,5 @@ dev/cache/
 dev/media/*
 !dev/media/.gitkeep
 *.zip
+ad.webm
+dev/client-harness/*.png

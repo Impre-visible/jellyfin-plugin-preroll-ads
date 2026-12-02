@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VAST version="4.1">
+  <Ad id="test-1">
+    <InLine>
+      <AdSystem>Local test</AdSystem>
+      <AdTitle>Test sponsor</AdTitle>
+      <Impression><![CDATA[http://localhost:8097/track?e=impression]]></Impression>
+      <Error><![CDATA[http://localhost:8097/track?e=error&code=[ERRORCODE]]]></Error>
+      <Creatives>
+        <Creative>
+          <Linear skipoffset="00:00:02">
+            <Duration>00:00:06</Duration>
+            <TrackingEvents>
+              <Tracking event="start"><![CDATA[http://localhost:8097/track?e=start]]></Tracking>
+              <Tracking event="firstQuartile"><![CDATA[http://localhost:8097/track?e=q1]]></Tracking>
+              <Tracking event="midpoint"><![CDATA[http://localhost:8097/track?e=mid]]></Tracking>
+              <Tracking event="thirdQuartile"><![CDATA[http://localhost:8097/track?e=q3]]></Tracking>
+              <Tracking event="complete"><![CDATA[http://localhost:8097/track?e=complete]]></Tracking>
+              <Tracking event="skip"><![CDATA[http://localhost:8097/track?e=skip]]></Tracking>
+              <Tracking event="closeLinear"><![CDATA[http://localhost:8097/track?e=close]]></Tracking>
+            </TrackingEvents>
+            <VideoClicks>
+              <ClickThrough><![CDATA[https://example.com/]]></ClickThrough>
+            </VideoClicks>
+            <MediaFiles>
+              <MediaFile delivery="progressive" type="video/webm" width="640" height="360"><![CDATA[http://localhost:8097/static/ad.webm]]></MediaFile>
+            </MediaFiles>
+          </Linear>
+        </Creative>
+      </Creatives>
+    </InLine>
+  </Ad>
+</VAST>

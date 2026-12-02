@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+<script data-preroll-ads src="../PrerollAds/ClientScript"></script>
+</head><body>
+<div id="myPreferencesMenuPage"><div class="readOnlyContent"><div class="userSection">user section</div></div></div>
+<script>
+// Fake jellyfin-web deps. window.__decision is set by the test.
+window.__events = []; window.__posts = []; window.__toasts = []; window.__played = [];
+const apiClient = {
+  getCurrentUserId: () => 'u1',
+  getUrl: (p, q) => '/' + p + (q ? '?' + new URLSearchParams(q) : ''),
+  getJSON: (url) => {
+    if (url.startsWith('/PrerollAds/Decision')) { window.__decisionUrl = url; return window.__decisionDelay ? new Promise(r => setTimeout(() => r(window.__decision), window.__decisionDelay)) : Promise.resolve(window.__decision); }
+    if (url.startsWith('/PrerollAds/Preference')) return Promise.resolve({ AdsEnabled: false, IsExplicit: false, IsExempt: false, PluginEnabled: true });
+    return Promise.reject(new Error('404'));
+  },
+  ajax: (o) => { const b = JSON.parse(o.data); if (o.url.includes('Events')) window.__events.push(b.Type); else window.__posts.push([o.url, b]); return Promise.resolve(); },
+};
+const playbackManager = { play: function (o) { window.__played.push('play'); return Promise.resolve(); } };
+window.__deps = { playbackManager, ServerConnections: { getApiClient: () => apiClient, currentApiClient: () => apiClient },
+  loading: { show() {}, hide() {} }, toast: (m) => window.__toasts.push(m) };
+window.__boot = async () => {
+  if (!('PrerollAdsPlugin' in window)) throw new Error('window plugin missing');
+  const Cls = await (await window.PrerollAdsPlugin)();
+  window.__plugin = new Cls(window.__deps);
+  return [window.__plugin.type, window.__plugin.order];
+};
+window.__intercept = (item, extra) => {
+  const t0 = Date.now();
+  return window.__plugin.intercept(Object.assign({ item, fullscreen: true }, extra)).then(() => ({ ms: Date.now() - t0, events: window.__events.slice() }), (e) => ({ rejected: String(e) }));
+};
+</script></body></html>

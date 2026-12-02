@@ -1,0 +1,14 @@
+{
+  "name": "prerollads-client-harness",
+  "private": true,
+  "description": "Browser tests of the client script against a fake jellyfin-web",
+  "scripts": {
+    "make-ad": "ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 6 -c:v libvpx -b:v 300k -c:a libvorbis ad.webm",
+    "serve": "node server.js",
+    "test": "node test.js",
+    "test:offline": "OFFLINE=1 node test.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}
