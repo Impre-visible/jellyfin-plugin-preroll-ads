@@ -143,7 +143,15 @@ cd dev/client-harness && npm test # client script tests against a fake jellyfin-
 
 See [`dev/README.md`](dev/README.md) for details and Google IMA sample tags.
 
-Releasing: push a tag `vX.Y.Z`; GitHub Actions builds, publishes the release zip and updates `manifest.json`.
+### Versioning and releases
+
+Versions are **CalVer**: `YYYY.M.D.N` (e.g. `2026.12.2.0`, then `2026.12.2.1` for a second release the same day).
+Compatibility with Jellyfin is given by `targetAbi` in `manifest.json` (currently `12.0.0.0`: every 12.x), not by
+the version number.
+
+To release, either run the **Release** workflow from the Actions tab (uses today's date, UTC) or push a tag
+`vYYYY.M.D` / `vYYYY.M.D.N`. The workflow tests, builds, publishes the GitHub release with the zip and adds the
+version to `manifest.json` on the default branch. Local builds report `0.0.0.0`.
 
 Ideas for later: header bidding (Prebid.js), ad pods, VMAP, companion banners.
 
